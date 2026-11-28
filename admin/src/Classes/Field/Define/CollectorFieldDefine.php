@@ -358,14 +358,42 @@ class CollectorFieldDefine extends CollectorField
 		
 		return $return;
 	}
-	
+
+	/**
+	 * L'import enregistre le numéro de la valeur de la liste : l'afficher d'après ce numéro.
+	 * display() cherche d'abord par texte et confondrait « Phaéton 81 » (n°504) avec la valeur « 504 ».
+	 */
+	public function displayImportedValue($value, $params)
+	{
+		$id = trim((string) $value);
+
+		if (ctype_digit($id) && (int) $id > 0) {
+			$db    = Factory::getContainer()->get(DatabaseInterface::class);
+			$query = $db->getQuery(true)
+				->select($db->quoteName('content'))
+				->from($db->quoteName('#__collector_defined_content'))
+				->where($db->quoteName('id') . ' = ' . (int) $id);
+			$list = (int) ($this->_field->attribs['list'] ?? 0);
+			if ($list) {
+				$query->where($db->quoteName('defined') . ' = ' . $list);
+			}
+			$content = $db->setQuery($query)->loadResult();
+
+			if ($content !== null) {
+				return $this->display($content, false, $params);
+			}
+		}
+
+		return $this->display($value, false, $params);
+	}
+
 	/**
 	 * Method to display field
 	 *
 	 * Can be overloaded/supplemented by the child class
 	 *
 	 * @param	string					$value		Field value
-	 * @param	boolean					$listing	
+	 * @param	boolean					$listing
 	 * @param	JRegistry object		$params
 	 */
 	function display($value,$listing=true,$params=array(),$itemId=0)

@@ -604,7 +604,8 @@ class ImportController extends AdminController
 					$compositeCols = (array) ($session['composite_fields'] ?? []);
 					
 
-					$existing = $model->checkDuplicate($collection, $data, $fields, $strategy, $compositeCols);
+					$existing = $model->checkDuplicate($collection, $data, $fields, $strategy, $compositeCols,
+						false, $this->importAlternatives);
 
 					// Un objet de la base ne correspond qu'à une seule ligne : on écarte ceux déjà
 					// retenus par une ligne précédente. Les objets créés par cet import ne comptent
@@ -616,7 +617,8 @@ class ImportController extends AdminController
 					// Aucun objet libre : objets dont la référence en base est incomplète
 					// (« ** », « K*** ») et qui correspondent sur les autres champs → conflit
 					if (!$inBase) {
-						$withJokers = $model->checkDuplicate($collection, $data, $fields, $strategy, $compositeCols, true);
+						$withJokers = $model->checkDuplicate($collection, $data, $fields, $strategy, $compositeCols, true,
+							$this->importAlternatives);
 						$knownIds   = array_map(fn($ex) => (int) $ex->id, $found);
 						$jokerFree  = array_values(array_filter(
 							$withJokers === null ? [] : (is_array($withJokers) ? $withJokers : [$withJokers]),
@@ -645,6 +647,12 @@ class ImportController extends AdminController
 							$existing = null;
 							$allTaken = true; // ses objets sont déjà pris par d'autres lignes
 						}
+					}
+
+					// Année à 2 chiffres retrouvée dans l'autre siècle (« 25 » : objet de 1925) :
+					// la ligne prend la valeur de la base
+					if ($existing !== null && $this->importAlternatives) {
+						$data = $this->adoptAlternatives($data, is_array($existing) ? $existing : [$existing], $fields);
 					}
 
 					// Tous ses objets sont pris, et l'un d'eux est identique à la ligne : elle répète
@@ -1815,6 +1823,7 @@ class ImportController extends AdminController
     private function buildData(array $row, array $fields, array $colMap, array $valueMap, int $collection, array $dates = []): array
     {
         $data = ['collection' => $collection];
+        $this->importAlternatives = [];
         foreach ($fields as $field) {
             $col    = $field->_field->tablecolumn;
             $letter = strtoupper(trim($colMap[$col] ?? ''));
@@ -1830,8 +1839,51 @@ class ImportController extends AdminController
             $data[$col] = isset($dates[$idx])
                 ? $field->getImportedSpreadsheetDate($raw, $dates[$idx], (array) $map)
                 : $field->getImportedValue($raw, (array) $map);
+            $alternatives = $field->getImportedAlternatives($raw, (array) $map, (string) $data[$col]);
+            if ($alternatives) {
+                $this->importAlternatives[$col] = $alternatives;
+            }
         }
-		
+
+        return $data;
+    }
+
+    /** @var array Autres valeurs possibles de la dernière ligne lue : [colonne => valeurs] */
+    private array $importAlternatives = [];
+
+    /**
+     * Objets retrouvés grâce à une autre valeur possible (année « 25 » retrouvée en 1925) :
+     * si tous les objets retrouvés ont cette valeur, la ligne la prend
+     */
+    private function adoptAlternatives(array $data, array $found, array $fields): array
+    {
+        foreach ($this->importAlternatives as $col => $alternatives) {
+            $field = null;
+            foreach ($fields as $f) {
+                if ($f->_field->tablecolumn === $col) {
+                    $field = $f;
+                    break;
+                }
+            }
+            if ($field === null || !$found) {
+                continue;
+            }
+            foreach ($alternatives as $alt) {
+                $wanted = $field->normalizeForComparison((string) $alt);
+                $all    = true;
+                foreach ($found as $ex) {
+                    if ($field->normalizeForComparison((string) ($ex->$col ?? '')) !== $wanted) {
+                        $all = false;
+                        break;
+                    }
+                }
+                if ($all) {
+                    $data[$col] = $alt;
+                    break;
+                }
+            }
+        }
+
         return $data;
     }
 

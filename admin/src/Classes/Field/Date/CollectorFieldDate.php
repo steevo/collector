@@ -248,6 +248,27 @@ class CollectorFieldDate extends CollectorField
 	}
 
 	/**
+	 * Année à 2 chiffres : sans date future, « 25 » donne 2025, mais l'objet peut être de 1925.
+	 * La recherche des objets en base essaie aussi le siècle précédent.
+	 */
+	public function getImportedAlternatives(string $raw, array $mapping, string $imported): array
+	{
+		$format = (string) ($mapping['format'] ?? '');
+		if (strpos($format, 'y') === false || !preg_match('/^\d{1,2}$/', trim($raw))) {
+			return [];
+		}
+
+		$dt = \DateTime::createFromFormat('Y-m-d H:i:s', $imported);
+		// Seules les années lues dans le siècle actuel (« 00 » à l'année en cours) sont ambiguës
+		if ($dt === false || intdiv((int) $dt->format('Y'), 100) !== intdiv((int) date('Y'), 100)) {
+			return [];
+		}
+		$dt->setDate((int) $dt->format('Y') - 100, (int) $dt->format('m'), (int) $dt->format('d'));
+
+		return [$dt->format('Y-m-d H:i:s')];
+	}
+
+	/**
 	 * Cellule au format date du tableur : la date, pas le nombre qui la code
 	 */
 	public function getImportedSpreadsheetDate(string $date, string $number, array $mapping = [])

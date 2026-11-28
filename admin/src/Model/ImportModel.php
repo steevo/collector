@@ -165,8 +165,12 @@ class ImportModel extends ListModel
 	 *                        (« ** », « K*** », « ? ») : recherche de repli quand la recherche
 	 *                        normale ne trouve rien ; ces valeurs ne comptent pas comme absentes
 	 */
+	/**
+	 * @param  array  $alternatives  [colonne => autres valeurs possibles] (CollectorField::getImportedAlternatives) :
+	 *                               un objet qui a l'une d'elles correspond aussi
+	 */
 	public function checkDuplicate(int $collection, array $data, array $fields, string $strategy = 'unik',
-	                               array $compositeCols = [], bool $jokers = false): object|array|null
+	                               array $compositeCols = [], bool $jokers = false, array $alternatives = []): object|array|null
 	{
 		// Récupère les colonnes marquées comme uniques
 		$uniqueCols = array_values(array_filter(
@@ -206,6 +210,11 @@ class ImportModel extends ListModel
 			$cond  = $field
 				? $field->getSearchCondition('h', (string) $data[$col], $db)
 				: $db->quoteName('h.' . $col) . ' = ' . $db->quote($data[$col]);
+			if ($field) {
+				foreach ((array) ($alternatives[$col] ?? []) as $alt) {
+					$cond .= ' OR ' . $field->getSearchCondition('h', (string) $alt, $db);
+				}
+			}
 
 			// Valeur vide en base (année, échelle… inconnue) : l'objet reste un candidat ;
 			// la fusion complétera la valeur
@@ -512,7 +521,7 @@ class ImportModel extends ListModel
 				continue;
 			}
 
-			$displayed = $field->display($value, false, $params);
+			$displayed = $field->displayImportedValue($value, $params);
 			$display[$col] = self::displayOrRaw($field, (string) $value, $displayed);
 		}
 

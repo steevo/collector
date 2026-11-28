@@ -594,7 +594,23 @@ class CollectorField
 		$params['compare_view'] = true;
 		return $this->display($value, false, $params);
 	}
- 
+
+	/**
+	 * Affichage d'une valeur telle que l'import l'enregistre (résultat de getImportedValue),
+	 * pour les écrans de l'import (conflits, ressemblances, périmètre…).
+	 *
+	 * Comportement par défaut : display() sans mode listing. Un type qui enregistre
+	 * autre chose que le texte affiché (un numéro de valeur de liste…) surcharge.
+	 *
+	 * @param  mixed     $value   Valeur importée
+	 * @param  Registry  $params  Paramètres d'affichage
+	 * @return string|false
+	 */
+	public function displayImportedValue($value, $params)
+	{
+		return $this->display($value, false, $params);
+	}
+
 	/**
 	 * Diff mot à mot entre deux chaînes.
 	 *
@@ -756,7 +772,23 @@ class CollectorField
 
 		return $col . ' IN (' . implode(', ', array_map([$db, 'quote'], $variants)) . ')';
 	}
-	
+
+	/**
+	 * Autres valeurs que la cellule du fichier peut désigner, pour la recherche des objets
+	 * déjà en base (une année à 2 chiffres peut être d'un autre siècle…).
+	 * Si l'objet retrouvé a l'une d'elles, la ligne la prend.
+	 * Par défaut : aucune.
+	 *
+	 * @param  string  $raw       Cellule du fichier
+	 * @param  array   $mapping   Mapping de la colonne
+	 * @param  string  $imported  Valeur retenue (getImportedValue)
+	 * @return string[]
+	 */
+	public function getImportedAlternatives(string $raw, array $mapping, string $imported): array
+	{
+		return [];
+	}
+
 	/**
 	 * Normalise une valeur pour la comparaison dans isIdentical().
 	 * La classe de base retourne la valeur telle quelle.
