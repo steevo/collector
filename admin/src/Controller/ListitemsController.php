@@ -21,6 +21,7 @@ use Joomla\CMS\MVC\Controller\AdminController;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Router\Route;
 use Joomla\Utilities\ArrayHelper;
+use Steevo\Component\Collector\Administrator\Model\ListmergeModel;
 
 /**
  * Definedcontent Controller
@@ -157,7 +158,10 @@ class ListitemsController extends AdminController
 			return;
 		}
 
-		$message = Text::sprintf('COM_COLLECTOR_LISTMERGE_DONE', $stats['items'], $stats['versions'], $stats['titles']);
+		$message = Text::sprintf(
+			$target === ListmergeModel::EMPTY_TARGET ? 'COM_COLLECTOR_LISTMERGE_EMPTY_DONE' : 'COM_COLLECTOR_LISTMERGE_DONE',
+			$stats['items'], $stats['versions'], $stats['titles']
+		);
 
 		if ($stats['values'] > 1 || $stats['children']) {
 			$message .= ' ' . Text::sprintf('COM_COLLECTOR_LISTMERGE_DONE_TREE', $stats['values'] - 1, $stats['children']);

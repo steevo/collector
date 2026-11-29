@@ -12,6 +12,7 @@ defined('_JEXEC') or die('Restricted access');
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Router\Route;
+use Steevo\Component\Collector\Administrator\Model\ListmergeModel;
 
 /** @var \Steevo\Component\Collector\Administrator\View\Listmerge\HtmlView $this */
 
@@ -27,7 +28,10 @@ document.addEventListener('DOMContentLoaded', function () {
 	};
 	source.addEventListener('change', function () { reload(source.value, target.value); });
 	target.addEventListener('change', function () { reload(source.value, target.value); });
-	document.getElementById('listmerge-swap').addEventListener('click', function () { reload(target.value, source.value); });
+	document.getElementById('listmerge-swap').addEventListener('click', function () {
+		// « Aucune valeur » ne peut pas devenir la valeur à supprimer
+		if (parseInt(target.value, 10) > 0) { reload(target.value, source.value); }
+	});
 	var go = document.getElementById('listmerge-do');
 	if (go) {
 		go.addEventListener('click', function () {
@@ -40,13 +44,20 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 JS);
 
-$s = $this->summary;
+$s     = $this->summary;
+$empty = (int) $this->target === ListmergeModel::EMPTY_TARGET;
 
 /**
  * Options de liste : valeurs de la liste en arbre, avec leur nombre d'objets.
+ * La liste des valeurs à garder propose aussi « aucune valeur » (vider le champ).
  */
-$options = function (int $selected) {
+$options = function (int $selected, bool $withEmpty = false) {
 	$html = '<option value="0">' . Text::_('COM_COLLECTOR_LISTMERGE_CHOOSE') . '</option>';
+
+	if ($withEmpty) {
+		$html .= '<option value="' . ListmergeModel::EMPTY_TARGET . '"' . ($selected === ListmergeModel::EMPTY_TARGET ? ' selected' : '') . '>'
+			. htmlspecialchars(Text::_('COM_COLLECTOR_LISTMERGE_EMPTY_TARGET'), ENT_QUOTES, 'UTF-8') . '</option>';
+	}
 
 	foreach ($this->values as $value) {
 		$items  = $this->usage[(int) $value->id]['items'] ?? 0;
@@ -91,7 +102,7 @@ $usageText = function (array $usage) {
 			<label class="form-label fw-bold" for="listmerge-target"><?php echo Text::_('COM_COLLECTOR_LISTMERGE_TARGET'); ?></label>
 			<div class="form-text mb-1"><?php echo Text::_('COM_COLLECTOR_LISTMERGE_TARGET_DESC'); ?></div>
 			<joomla-field-fancy-select search-placeholder="<?php echo $this->escape(Text::_('JSEARCH_FILTER')); ?>">
-				<select id="listmerge-target" name="target" class="form-select" data-refresh><?php echo $options($this->target); ?></select>
+				<select id="listmerge-target" name="target" class="form-select" data-refresh><?php echo $options($this->target, true); ?></select>
 			</joomla-field-fancy-select>
 		</div>
 	</div>
@@ -120,8 +131,12 @@ $usageText = function (array $usage) {
 						</tr>
 						<tr class="table-success">
 							<th scope="row"><?php echo Text::_('COM_COLLECTOR_LISTMERGE_TARGET_SHORT'); ?></th>
-							<td><?php echo $this->escape($s->target->labelPath); ?> <span class="text-muted">#<?php echo (int) $s->target->id; ?></span></td>
-							<td><?php echo $usageText($s->targetUsage); ?></td>
+							<?php if ($empty) : ?>
+								<td colspan="2"><em><?php echo $this->escape($s->target->labelPath); ?></em></td>
+							<?php else : ?>
+								<td><?php echo $this->escape($s->target->labelPath); ?> <span class="text-muted">#<?php echo (int) $s->target->id; ?></span></td>
+								<td><?php echo $usageText($s->targetUsage); ?></td>
+							<?php endif; ?>
 						</tr>
 					</tbody>
 				</table>
@@ -129,7 +144,9 @@ $usageText = function (array $usage) {
 				<ul class="mb-0">
 					<?php if ($s->sourceFields) : ?>
 						<li>
-							<?php echo Text::sprintf('COM_COLLECTOR_LISTMERGE_WILL_ITEMS', $this->escape($s->target->content)); ?>
+							<?php echo $empty
+								? Text::_('COM_COLLECTOR_LISTMERGE_WILL_EMPTY')
+								: Text::sprintf('COM_COLLECTOR_LISTMERGE_WILL_ITEMS', $this->escape($s->target->content)); ?>
 							<ul>
 								<?php foreach ($s->sourceFields as $row) : ?>
 									<li><?php echo Text::sprintf(
@@ -156,7 +173,7 @@ $usageText = function (array $usage) {
 					<?php endforeach; ?>
 
 					<?php if ($s->import) : ?>
-						<li><?php echo Text::plural('COM_COLLECTOR_LISTMERGE_WILL_IMPORT', $s->import); ?></li>
+						<li><?php echo Text::plural($empty ? 'COM_COLLECTOR_LISTMERGE_WILL_IMPORT_EMPTY' : 'COM_COLLECTOR_LISTMERGE_WILL_IMPORT', $s->import); ?></li>
 					<?php endif; ?>
 
 					<?php if ($s->sessions) : ?>
@@ -175,9 +192,13 @@ $usageText = function (array $usage) {
 		<div class="alert alert-warning"><?php echo Text::_('COM_COLLECTOR_LISTMERGE_IRREVERSIBLE'); ?></div>
 
 		<button type="button" id="listmerge-do" class="btn btn-danger"
-			data-confirm="<?php echo $this->escape(Text::sprintf('COM_COLLECTOR_LISTMERGE_CONFIRM', $s->source->content, $s->target->content)); ?>">
-			<span class="icon-shuffle" aria-hidden="true"></span>
-			<?php echo Text::sprintf('COM_COLLECTOR_LISTMERGE_DO', $this->escape($s->source->content), $this->escape($s->target->content)); ?>
+			data-confirm="<?php echo $this->escape($empty
+				? Text::sprintf('COM_COLLECTOR_LISTMERGE_EMPTY_CONFIRM', $s->source->content)
+				: Text::sprintf('COM_COLLECTOR_LISTMERGE_CONFIRM', $s->source->content, $s->target->content)); ?>">
+			<span class="<?php echo $empty ? 'icon-eraser' : 'icon-shuffle'; ?>" aria-hidden="true"></span>
+			<?php echo $empty
+				? Text::sprintf('COM_COLLECTOR_LISTMERGE_EMPTY_DO', $this->escape($s->source->content))
+				: Text::sprintf('COM_COLLECTOR_LISTMERGE_DO', $this->escape($s->source->content), $this->escape($s->target->content)); ?>
 		</button>
 	<?php elseif (!$s->errors) : ?>
 		<div class="alert alert-info"><?php echo Text::_('COM_COLLECTOR_LISTMERGE_PICK'); ?></div>

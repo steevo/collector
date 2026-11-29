@@ -32,6 +32,11 @@ use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
  *  - l'arbre de la table #__collector_defined_content est reconstruit, puis le
  *    titre complet (fulltitle) et l'alias des objets touchés sont recalculés.
  *
+ * La cible peut aussi être « aucune valeur » (EMPTY_TARGET) : la valeur est
+ * supprimée et le champ est vidé dans toutes les versions des objets ; les
+ * correspondances de l'import qui la désignaient passent sur « aucune
+ * association » (la cellule du fichier donne un champ vide).
+ *
  * Un champ « define » ne contient qu'un seul id (jointure simple sur
  * #__collector_defined_content.id dans CollectorFieldDefine::setQuery).
  *
@@ -39,6 +44,9 @@ use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
  */
 class ListmergeModel extends BaseDatabaseModel
 {
+	/** Cible « aucune valeur » : la valeur supprimée laisse le champ vide */
+	public const EMPTY_TARGET = -1;
+
 	/** @var array<int, array> Champs define par liste */
 	private array $fieldsCache = [];
 
@@ -368,11 +376,24 @@ class ListmergeModel extends BaseDatabaseModel
 			$stats['menus']    = $this->updateMenus($defined, $map, true);
 
 			// 4. Suppression des valeurs fusionnées, puis reconstruction de l'arbre
+			$removed = implode(',', array_map('intval', array_keys($map)));
+
 			$db->setQuery(
 				$db->getQuery(true)
 					->delete($db->quoteName('#__collector_defined_content'))
-					->where($db->quoteName('id') . ' IN (' . implode(',', array_map('intval', array_keys($map))) . ')')
+					->where($db->quoteName('id') . ' IN (' . $removed . ')')
 			)->execute();
+
+			// Valeurs créées par un import : notées comme supprimées dans son historique
+			if ($this->tableExists('#__collector_import_history_values')) {
+				$db->setQuery(
+					$db->getQuery(true)
+						->update($db->quoteName('#__collector_import_history_values'))
+						->set($db->quoteName('removed_at') . ' = ' . $db->quote(Factory::getDate()->toSql()))
+						->where($db->quoteName('value_id') . ' IN (' . $removed . ')')
+						->where($db->quoteName('removed_at') . ' IS NULL')
+				)->execute();
+			}
 
 			$table = new CollectorDefinedContentTable($db);
 
@@ -558,6 +579,30 @@ class ListmergeModel extends BaseDatabaseModel
 			throw new \RuntimeException(Text::_('COM_COLLECTOR_LISTMERGE_ERROR_SAME'));
 		}
 
+		if ($targetId === self::EMPTY_TARGET) {
+			$source = $this->loadValue($sourceId);
+
+			if (!$defined || !$source || (int) $source->defined !== $defined) {
+				throw new \RuntimeException(Text::_('COM_COLLECTOR_LISTMERGE_ERROR_NOT_IN_LIST'));
+			}
+
+			// Les sous-valeurs n'auraient plus de parent
+			if ($this->loadChildren($sourceId)) {
+				throw new \RuntimeException(Text::sprintf('COM_COLLECTOR_LISTMERGE_ERROR_HAS_CHILDREN', $source->content));
+			}
+
+			$source->labelPath = $this->labelPath($source);
+			$label             = Text::_('COM_COLLECTOR_LISTMERGE_EMPTY_LABEL');
+			$target            = (object) [
+				'id'        => self::EMPTY_TARGET,
+				'parent_id' => 0,
+				'content'   => $label,
+				'labelPath' => $label,
+			];
+
+			return [$source, $target];
+		}
+
 		$source = $this->loadValue($sourceId);
 		$target = $this->loadValue($targetId);
 
@@ -593,6 +638,11 @@ class ListmergeModel extends BaseDatabaseModel
 	 */
 	private function plan(int $sourceId, int $targetId, int $depth = 0): array
 	{
+		// « Aucune valeur » : le champ des objets est vidé (validate() a refusé les sous-valeurs)
+		if ($targetId === self::EMPTY_TARGET) {
+			return [[[$sourceId, '']], []];
+		}
+
 		$pairs = [[$sourceId, $targetId]];
 		$moves = [];
 
@@ -778,6 +828,13 @@ class ListmergeModel extends BaseDatabaseModel
 
 					if (is_scalar($db) && $this->isId($db) && isset($map[(int) $db])) {
 						$pair['db'] = (string) $map[(int) $db];
+
+						// Valeur vidée : la cellule du fichier ne donne plus aucune valeur
+						if ($pair['db'] === '') {
+							$pair['none'] = '1';
+							unset($pair['create'], $pair['create_label']);
+						}
+
 						$n++;
 					}
 				}
