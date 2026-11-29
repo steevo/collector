@@ -1014,6 +1014,8 @@ class CollectorFieldDefine extends CollectorField
 	 * Valeurs du fichier restées sans valeur de la base : reprend celle que la configuration
 	 * enregistrée leur associe déjà. Une valeur marquée « aucune association » le reste ;
 	 * une création demandée à l'étape 3 aussi.
+	 * Les correspondances enregistrées pour des valeurs absentes de ce fichier sont gardées,
+	 * pour servir aux fichiers suivants.
 	 */
 	public function mergeImportMapping(array $current, array $existing, bool $fromForm): array
 	{
@@ -1021,11 +1023,29 @@ class CollectorFieldDefine extends CollectorField
 			return $current;
 		}
 
+		$key      = static fn ($pair): string => mb_strtolower(trim((string) ($pair['file'] ?? '')));
 		$resolved = [];
+		$kept     = [];
 		foreach ((array) ($existing['values'] ?? []) as $ep) {
-			if (\is_array($ep) && (string) ($ep['db'] ?? '') !== '') {
-				$resolved[mb_strtolower(trim((string) ($ep['file'] ?? '')))] = (string) $ep['db'];
+			if (!\is_array($ep)) {
+				continue;
 			}
+			if ((string) ($ep['db'] ?? '') !== '') {
+				$resolved[$key($ep)] = (string) $ep['db'];
+			}
+			if ((string) ($ep['db'] ?? '') !== '' || !empty($ep['none'])) {
+				$kept[$key($ep)] = $ep;
+			}
+		}
+
+		foreach ($current['values'] as $pair) {
+			if (\is_array($pair)) {
+				unset($kept[$key($pair)]);
+			}
+		}
+
+		if (!isset($current['empty']) && isset($existing['empty'])) {
+			$current['empty'] = $existing['empty'];
 		}
 
 		foreach ($current['values'] as &$pair) {
@@ -1042,6 +1062,8 @@ class CollectorFieldDefine extends CollectorField
 			}
 		}
 		unset($pair);
+
+		$current['values'] = array_merge(array_values($current['values']), array_values($kept));
 
 		return $current;
 	}

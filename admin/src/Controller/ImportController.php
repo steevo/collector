@@ -1195,6 +1195,9 @@ class ImportController extends AdminController
 			$col = $field->_field->tablecolumn;
 			if (isset($current[$col]) && \is_array($current[$col])) {
 				$current[$col] = $field->mergeImportMapping($current[$col], (array) ($existing[$col] ?? []), $fromForm);
+			} elseif (isset($existing[$col])) {
+				// Colonne absente de ce fichier : son mapping sert aux fichiers suivants
+				$current[$col] = $existing[$col];
 			}
 		}
 
