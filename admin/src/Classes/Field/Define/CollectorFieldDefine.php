@@ -1019,8 +1019,10 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	public function mergeImportMapping(array $current, array $existing, bool $fromForm): array
 	{
+		// Colonne sans valeur dans ce fichier (que des cellules vides) : rien à résoudre,
+		// mais les correspondances enregistrées restent à garder
 		if (!isset($current['values']) || !\is_array($current['values'])) {
-			return $current;
+			$current['values'] = [];
 		}
 
 		$key      = static fn ($pair): string => mb_strtolower(trim((string) ($pair['file'] ?? '')));
