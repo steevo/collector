@@ -424,7 +424,9 @@ class ImportModel extends ListModel
 	/**
 	 * @param  string|null  $origin   D'où vient la décision : 'auto' (aucune correspondance),
 	 *                                'conflict' (choisi dans un conflit), 'report' (rapport de
-	 *                                simulation), 'rule' (règle générale), 'history', 'split'
+	 *                                simulation), 'rule' (règle générale), 'reassigned' (objets retenus par
+	 *                                d'autres lignes, classée « à importer » par la simulation),
+	 *                                'history', 'split'
 	 * @param  int|null     $fileRow  Ligne du fichier
 	 */
 	public function addImportHistoryItem(int $importId, int $itemId,

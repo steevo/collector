@@ -772,7 +772,7 @@ class ImportController extends AdminController
 								} elseif ($auto['action'] !== 'import' && !empty($auto['target'])) {
 									$claimed[(int) $auto['target']] = $row;
 								}
-								$autoLog[] = ['row' => $row] + $auto;
+								$autoLog[] = ['row' => $row, 'origin' => $this->decisionOrigin($session, $row)] + $auto;
 								continue;
 							}
 
@@ -858,7 +858,7 @@ class ImportController extends AdminController
 								} elseif ($auto['action'] !== 'import' && !empty($auto['target'])) {
 									$claimed[(int) $auto['target']] = $row;
 								}
-								$autoLog[] = ['row' => $row] + $auto;
+								$autoLog[] = ['row' => $row, 'origin' => $this->decisionOrigin($session, $row)] + $auto;
 								continue;
 							}
 
@@ -943,7 +943,7 @@ class ImportController extends AdminController
 									if ($auto['action'] === 'import' && $this->lastCreatedItemId) {
 										$ownRows[$this->lastCreatedItemId] = $row;
 									}
-									$autoLog[] = ['row' => $row] + $auto;
+									$autoLog[] = ['row' => $row, 'origin' => $this->decisionOrigin($session, $row)] + $auto;
 									continue;
 								}
 								$session['own_rows'] = $ownRows;
@@ -979,7 +979,7 @@ class ImportController extends AdminController
 								} elseif ($auto['action'] !== 'import' && !empty($auto['target'])) {
 									$claimed[(int) $auto['target']] = $row;
 								}
-								$autoLog[] = ['row' => $row] + $auto;
+								$autoLog[] = ['row' => $row, 'origin' => $this->decisionOrigin($session, $row)] + $auto;
 								continue;
 							}
 
@@ -1450,7 +1450,7 @@ class ImportController extends AdminController
 		// (l'import réel, qui avance ligne par ligne, ne peut pas le savoir à l'avance)
 		foreach ((array) ($session['dry_run_report'] ?? []) as $entry) {
 			if (!empty($entry['reassigned']) && !isset($decisions[(int) $entry['row']])) {
-				$decisions[(int) $entry['row']] = ['action' => 'import', 'target' => null];
+				$decisions[(int) $entry['row']] = ['action' => 'import', 'target' => null, 'reassigned' => true];
 			}
 		}
 
@@ -1899,12 +1899,20 @@ class ImportController extends AdminController
         return $result;
     }
 
-    /** D'où vient une décision automatique : rapport de simulation pour cette ligne, sinon règle générale */
+    /**
+     * D'où vient une décision automatique : rapport de simulation pour cette ligne, sinon règle
+     * générale. Ligne classée « à importer » par la simulation parce que ses objets sont retenus
+     * par d'autres lignes : décision de l'import, pas de l'utilisateur.
+     */
     private function decisionOrigin(array $session, int $row): string
     {
         $decision = $session['decisions'][$row] ?? null;
 
-        return is_array($decision) && in_array($decision['action'] ?? '', self::DECISIONS, true) ? 'report' : 'rule';
+        if (!is_array($decision) || !in_array($decision['action'] ?? '', self::DECISIONS, true)) {
+            return 'rule';
+        }
+
+        return empty($decision['reassigned']) ? 'report' : 'reassigned';
     }
 
     /** @var string Dernière erreur d'insertion (debug) */

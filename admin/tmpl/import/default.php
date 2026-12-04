@@ -1006,6 +1006,7 @@ const T = {
 	autoSkip        : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_AUTO_SKIP')); ?>,
 	autoMerge       : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_AUTO_MERGE')); ?>,
 	autoImport      : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_AUTO_IMPORT')); ?>,
+	autoReassigned  : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_AUTO_REASSIGNED')); ?>,
 	pauseBtn        : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_PAUSE_BTN')); ?>,
 	continueBtn     : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_CONTINUE_BTN')); ?>,
 	waiting         : <?php echo json_encode(Text::_('COM_COLLECTOR_IMPORT_WAITING')); ?>,
@@ -1921,7 +1922,10 @@ function renderFileDuplicates() {
 
 function logAutoDecisions(list) {
     (list || []).forEach(a => {
-        const tpl = a.action === 'merge' ? T.autoMerge : (a.action === 'import' ? T.autoImport : T.autoSkip);
+        // Ligne classée « à importer » par la simulation (objets retenus par d'autres lignes) :
+        // décision de l'import, pas une décision enregistrée par l'utilisateur
+        const tpl = a.origin === 'reassigned' ? T.autoReassigned
+                  : (a.action === 'merge' ? T.autoMerge : (a.action === 'import' ? T.autoImport : T.autoSkip));
         appendLog(tpl.replace('%1$d', a.row).replace('%2$d', a.target), 'text-primary');
     });
 }
