@@ -440,15 +440,20 @@ class ItemModel extends AdminModel
 
 				$data->params->set('access-view', in_array($data->access, $groups) && in_array($data->collection_access, $groups));
 				
-				// Get item title.
-				$data->titleItem = '';
-				foreach($collection->custom as $custom)
+				// Titre de l'objet : celui enregistré, mis en forme par chaque champ (une date selon
+				// son format, par exemple), plutôt que les valeurs brutes des champs du titre
+				$data->titleItem = trim(preg_replace('/\s+/u', ' ', (string) ($data->fulltitle ?? '')));
+
+				if ($data->titleItem === '')
 				{
-					if ($data->titleItem != '')
+					foreach($collection->custom as $custom)
 					{
-						$data->titleItem .= ' ';
+						if ($data->titleItem != '')
+						{
+							$data->titleItem .= ' ';
+						}
+						$data->titleItem .= $data->$custom;
 					}
-					$data->titleItem .= $data->$custom;
 				}
 				
 				$this->_item = $data;
