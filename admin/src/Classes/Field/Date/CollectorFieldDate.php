@@ -64,7 +64,7 @@ class CollectorFieldDate extends CollectorField
 			// 'format'		=> $this->_field->attribs['format'],
 			// 'format'		=> '%Y-%m-%d %H:%M:%S',
 			'format'		=> '%Y-%m-%d',
-			'filter'		=> "user_utc"
+			'filter'		=> "raw"
 		);
 		
 		return parent::getFieldAttributes($attributes);
