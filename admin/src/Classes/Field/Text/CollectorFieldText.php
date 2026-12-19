@@ -127,9 +127,13 @@ class CollectorFieldText extends CollectorField
 		return trim(preg_replace('/\s+/u', ' ', str_replace("\xC2\xA0", ' ', $text)) ?? '');
 	}
 
-	/** Référence incomplète en base (« ** », « K*** ») : candidat à faire vérifier */
+	/**
+	 * Texte libre : un « ? » ou un « * » y fait partie du texte (« Modèle ? : promo Persil »),
+	 * il ne signale pas une valeur incomplète. Sinon un tel objet correspondrait à toutes les
+	 * lignes du fichier dont ce champ fait partie de la clé de comparaison.
+	 */
 	public function getUnknownValueCondition(string $tableAlias, object $db): string
 	{
-		return $this->jokerCondition($tableAlias, $db);
+		return '';
 	}
 }
