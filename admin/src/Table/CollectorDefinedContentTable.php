@@ -79,6 +79,30 @@ class CollectorDefinedContentTable extends Nested
 	}
 	
 	/**
+	 * Suppression d'une valeur : refusée si elle a des sous-valeurs. Joomla les supprimerait avec elle,
+	 * et les objets qui les utilisent perdraient leur valeur.
+	 *
+	 * @param   integer  $pk        Valeur à supprimer
+	 * @param   boolean  $children  Sans effet ici, demandé par la classe parente
+	 *
+	 * @return  boolean
+	 */
+	public function delete($pk = null, $children = true)
+	{
+		$pk = (int) ($pk ?? $this->id);
+
+		if ($pk && $this->_db->setQuery('SELECT COUNT(*) FROM ' . $this->_tbl . ' WHERE parent_id = ' . $pk)->loadResult())
+		{
+			$content = (string) $this->_db->setQuery('SELECT content FROM ' . $this->_tbl . ' WHERE id = ' . $pk)->loadResult();
+			$this->setError(Text::sprintf('COM_COLLECTOR_LISTMERGE_ERROR_HAS_CHILDREN', $content));
+
+			return false;
+		}
+
+		return parent::delete($pk, $children);
+	}
+
+	/**
 	 * Method to recursively rebuild the whole nested set tree.
 	 *
 	 * @param   integer  $parentId  The root of the tree to rebuild.
@@ -193,6 +217,14 @@ class CollectorDefinedContentTable extends Nested
 		// Build the path.
 		$path = '|'.trim(implode('|', $segments)).'|';
 
+		// Chemin enregistré jusqu'ici : les sous-valeurs le portent encore au début du leur
+		$old = (string) $this->_db->setQuery(
+			$this->_db->getQuery(true)
+				->select('path')
+				->from($this->_tbl)
+				->where($this->_tbl_key . ' = ' . (int) $pk)
+		)->loadResult();
+
 		// Update the path field for the node.
 		$query = $this->_db->getQuery(true)
 			->update($this->_tbl)
@@ -200,6 +232,17 @@ class CollectorDefinedContentTable extends Nested
 			->where($this->_tbl_key . ' = ' . (int) $pk);
 
 		$this->_db->setQuery($query)->execute();
+
+		// Les sous-valeurs suivent leur parent
+		if ($old !== $path && strlen($old) > 2)
+		{
+			$query = $this->_db->getQuery(true)
+				->update($this->_tbl)
+				->set('path = CONCAT(' . $this->_db->quote($path) . ', SUBSTRING(path, ' . (strlen($old) + 1) . '))')
+				->where('path LIKE ' . $this->_db->quote($old . '%'))
+				->where($this->_tbl_key . ' != ' . (int) $pk);
+			$this->_db->setQuery($query)->execute();
+		}
 
 		// Update the current record's path to the new one:
 		$this->path = $path;

@@ -92,7 +92,7 @@ class CollectorFieldDefine extends CollectorField
 		if ($missing) {
 			$db    = Factory::getContainer()->get(DatabaseInterface::class);
 			$query = $db->getQuery(true)
-				->select($db->quoteName(['id', 'content', 'image', 'defined']))
+				->select($db->quoteName(['id', 'content', 'image', 'defined', 'path']))
 				->from($db->quoteName('#__collector_defined_content'))
 				->whereIn($db->quoteName('id'), array_values($missing));
 
@@ -286,9 +286,8 @@ class CollectorFieldDefine extends CollectorField
 		
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		$query = $db->getQuery(true)
-			->select('c.id AS value, c.content AS text, c.level')
-			->from('#__collector_defined_content AS c')
-			->join('LEFT', $db->quoteName('#__collector_defined_content') . ' AS b ON c.lft > b.lft AND c.rgt < b.rgt');
+			->select('c.id AS value, c.content AS text, c.level, c.parent_id')
+			->from('#__collector_defined_content AS c');
 
 		if ($defined = $this->_field->attribs['list'])
 		{
@@ -299,8 +298,7 @@ class CollectorFieldDefine extends CollectorField
 			$query->where('c.defined != ' . $db->quote(''));
 		}
 
-		$query->group('c.id, c.content, c.level, c.lft, c.rgt, c.defined, c.parent_id')
-			->order('LOWER(c.content) ASC');
+		$query->order('LOWER(c.content) ASC');
 
 		// Get the options.
 		$db->setQuery($query);
@@ -320,6 +318,8 @@ class CollectorFieldDefine extends CollectorField
 			$options[$i]->text = str_repeat('- ', $options[$i]->level-1) . $options[$i]->text;
 		}
 		
+		$optionsSelected = null;
+
 		// Filter unselected items
 		if ( ($this->_field->attribs['hide_unselected']) && ($menu == false) ) {
 			$query = $db->getQuery(true)
@@ -355,62 +355,11 @@ class CollectorFieldDefine extends CollectorField
 			{
 				$application->enqueueMessage($e->getMessage(),'warning');
 			}
-			
-			$tempDelete = array();
-			
-			$old_level = 0;
-			$tempDelete[$old_level] = array();
-			
-			for ($i = 0, $n = count($options); $i < $n; $i++)
-			{
-				$actual_level = $options[$i]->level;
-				
-				if ( $actual_level == $old_level )
-				{
-					foreach ( $tempDelete[$actual_level] as $key => $deleteId )
-					{
-						unset($options[$deleteId]);
-					}
-				}
-				else if ( $actual_level < $old_level )
-				{
-					for ($level = $actual_level; $level <= $old_level; $level++)
-					{
-						foreach ( $tempDelete[$level] as $key => $deleteId)
-						{
-							unset($options[$deleteId]);
-						}
-					}
-				}
-				else
-				{
-					$tempDelete[$actual_level] = array();
-				}
-				
-				if (!array_key_exists($options[$i]->value, $optionsSelected))
-				{
-					$tempDelete[$actual_level][] = $i;
-				}
-				else
-				{
-					for ($level = 0; $level < $actual_level; $level++)
-					{
-						$tempDelete[$level] = array();
-					}
-				}
-				
-				$old_level = $actual_level;
-			}
-			
-			for ($level = 0; $level <= $actual_level; $level++)
-			{
-				foreach ( $tempDelete[$level] as $key => $deleteId)
-				{
-					unset($options[$deleteId]);
-				}
-			}
 		}
-		
+
+		// Chaque valeur suivie de ses enfants ; une valeur sans objet reste si l'un d'eux est utilisé
+		$options = DefinedValues::tree($options, $optionsSelected === null ? null : array_keys($optionsSelected));
+
 		array_unshift($options,array('value' => '', 'text' => ''));
 		
 		// Initialize some field attributes.
@@ -503,13 +452,13 @@ class CollectorFieldDefine extends CollectorField
 	function display($value,$listing=true,$params=array(),$itemId=0)
 	{
 		if ($this->isMultiple() && ($value === null || $value === '' || DefinedValues::isIds($value))) {
-			return parent::display($this->renderValues(DefinedValues::ids($value), $params), $listing, $params, $itemId);
+			return parent::display($this->renderValues(DefinedValues::ids($value), $params, (bool) $listing), $listing, $params, $itemId);
 		}
 
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		$defined = (int) ($this->_field->attribs['list'] ?? 0);
 		
-		$query = 'SELECT id, content, image, defined';
+		$query = 'SELECT id, content, image, defined, path';
 		$query .= ' FROM #__collector_defined_content';
 		$query .= ' WHERE content = '.$db->quote($value);
 		if ($defined) {
@@ -523,7 +472,7 @@ class CollectorFieldDefine extends CollectorField
 		// ── Si pas trouvé par contenu et que la valeur est un ID numérique,
 		//    chercher directement par ID (cas import : valeur stockée = ID DB)
 		if ($result === null && is_numeric($value) && (int)$value > 0) {
-			$query = 'SELECT id, content, image, defined'
+			$query = 'SELECT id, content, image, defined, path'
 				   . ' FROM #__collector_defined_content'
 				   . ' WHERE id = ' . (int)$value;
 			if ($defined) {
@@ -533,7 +482,7 @@ class CollectorFieldDefine extends CollectorField
 			$result = $db->loadObject();
 		}
 		
-		$return = $result != null ? $this->renderValue($result, $params) : false;
+		$return = $result != null ? $this->renderBranch($result, $params, (bool) $listing) : false;
 
 		return parent::display($return,$listing,$params,$itemId);
 	}
@@ -607,6 +556,26 @@ class CollectorFieldDefine extends CollectorField
 		return (string) $return;
 	}
 
+	/**
+	 * Valeur précédée de ses parents (« Busch › Praline ») si le champ le demande pour cette vue :
+	 * liste d'objets ou fiche d'un objet. Jamais dans les comparaisons.
+	 */
+	private function renderBranch(object $value, $params, bool $listing): string
+	{
+		$html = $this->renderValue($value, $params);
+
+		if (empty($this->_field->attribs[$listing ? 'show_parent_list' : 'show_parent_item'])
+			|| !$params || $params->get('compare_view') || $params->get('text_only')) {
+			return $html;
+		}
+
+		// Le chemin (« |56|755| ») donne les parents, du plus haut au plus proche, puis la valeur
+		$ids   = DefinedValues::ids(explode('|', (string) $value->path));
+		$above = $this->loadValues(array_values(array_diff($ids, [(int) $value->id])));
+
+		return implode(' › ', [...array_map(fn ($parent) => $this->renderValue($parent, $params), $above), $html]);
+	}
+
 	/** Valeur affichée par son image ? Jamais avec l'option « text_only » (comparaisons de l'import) */
 	private function hasImage(object $value, $params): bool
 	{
@@ -619,7 +588,7 @@ class CollectorFieldDefine extends CollectorField
 	 *
 	 * @return	string|false
 	 */
-	private function renderValues(array $ids, $params)
+	private function renderValues(array $ids, $params, bool $listing)
 	{
 		$html = '';
 		$text = true;
@@ -631,7 +600,7 @@ class CollectorFieldDefine extends CollectorField
 				$html .= $isText || $text ? ' / ' : ' ';
 			}
 
-			$html .= $this->renderValue($value, $params);
+			$html .= $this->renderBranch($value, $params, $listing);
 			$text  = $isText;
 		}
 
@@ -810,13 +779,9 @@ class CollectorFieldDefine extends CollectorField
 			return null;
 		}
 
-		// Trier insensible à la casse (ORDER BY sur la collation MySQL peut varier)
+		// Trier insensible à la casse (ORDER BY sur la collation MySQL peut varier).
+		// Libellés tels quels, sans marque de niveau : les valeurs sont reconnues d'après eux
 		usort($options, fn($a, $b) => strcasecmp($a->content, $b->content));
-
-		// Indenter le libellé selon le niveau APRÈS le tri
-		foreach ($options as $opt) {
-			$opt->content = str_repeat('— ', max(0, $opt->level - 1)) . $opt->content;
-		}
 
 		return [
 			'type'    => 'define',
@@ -938,8 +903,7 @@ class CollectorFieldDefine extends CollectorField
 			$found = [];
 			foreach ($mapCfg['options'] as $o) {
 				if ((string) $o->id === $chosenId) continue;
-				$label = ltrim(str_replace('— ', '', $o->content));
-				$score = ImportSimilarity::labelScore($fileVal, $label);
+				$score = ImportSimilarity::labelScore($fileVal, $o->content);
 				if ($score >= 0.75) {
 					$found[] = ['id' => (string) $o->id, 'label' => $o->content, 'score' => $score,
 								'n' => $usage[(string) $o->id] ?? 0];
@@ -1093,7 +1057,7 @@ class CollectorFieldDefine extends CollectorField
 						  data-target="db-id-<?php echo $rowId; ?>"
 						  data-label="<?php echo htmlspecialchars($s['label'], ENT_QUOTES); ?>"
 						  onclick="collectorPickSuggestion(this)">
-					<?php echo htmlspecialchars(trim(str_replace('— ', '', $s['label'])), ENT_QUOTES); ?>
+					<?php echo htmlspecialchars($s['label'], ENT_QUOTES); ?>
 					(<?php echo Text::plural('COM_COLLECTOR_IMPORT_DEFINE_USAGE_SHORT', $s['n']); ?>)
 				  </button>
 				  <?php endforeach; ?>
