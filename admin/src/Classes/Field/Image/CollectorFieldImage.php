@@ -179,24 +179,41 @@ class CollectorFieldImage extends CollectorField
 			}
 		}
 		
-		$valign = 'vertical-align:middle;';
+		$valign = 'vertical-align:middle;cursor:pointer;';
 		$style = ' style="' . $size . $valign . '"';
 		
 		// $return = '<a data-bs-toggle="modal" data-bs-target="#'.$this->_item.'-'.$this->_field->id.'"  />';
 		$return = '';
 		$return .= '<img data-bs-toggle="modal" data-bs-target="#'.$itemId.'-'.$this->_field->id.'" alt="'.$imageDesc.'" title="'.$imageTitle.'" align="middle" border="1" src="'.$URLimage.'" '.$style.' />';
-		$return .= '<div id="'.$itemId.'-'.$this->_field->id.'" class="modal fade" tabindex="-1" aria-labelledby="'.$itemId.'-'.$this->_field->id.'_image" aria-hidden="true">
-			<div class="modal-dialog">
-				<div class="modal-content">
-					<div class="modal-body">
-						<img alt="'.$imageDesc.'" title="'.$imageTitle.'" align="middle" border="1" src="'.$URLimage.'" />
-					</div>
-				</div>
-			</div>
-		</div>';
+		$return .= $this->renderModal($itemId.'-'.$this->_field->id, $URLimage, $largeur, $hauteur, $imageDesc, $imageTitle);
 		return parent::display($return,$listing,$params,$itemId);
 	}
 	
+	/**
+	 * Fenêtre de l'image agrandie, aux dimensions de l'image : la plus grande possible sans dépasser
+	 * l'écran ni sa taille réelle (une petite image est agrandie jusqu'à deux fois, dans la limite de 600 px).
+	 *
+	 * La classe « collector-modal » (theme.css) annule la mise en page que le template du site donne
+	 * à toutes les fenêtres. Les dimensions sont dans le HTML : elles servent aussi dans l'administration
+	 * et n'attendent pas le chargement de l'image.
+	 */
+	private function renderModal(string $id, string $url, int $width, int $height, string $desc, string $title): string
+	{
+		$width  = max(1, $width);
+		$height = max(1, $height);
+		$size   = 'width:min(' . max($width, min(2 * $width, 600)) . 'px, 100vw - 3rem, (100vh - 5rem) * ' . round($width / $height, 4) . ');'
+			. 'height:auto;max-width:none;max-height:none;display:block;';
+
+		return '<div id="' . $id . '" class="modal fade collector-modal" tabindex="-1" aria-hidden="true">'
+			. '<div class="modal-dialog modal-dialog-centered" style="width:fit-content;max-width:none;margin-left:auto;margin-right:auto;">'
+			. '<div class="modal-content" style="width:auto;">'
+			. '<div class="modal-body" style="padding:.5rem;">'
+			. '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="' . Text::_('JCLOSE') . '"'
+			. ' style="position:absolute;top:1rem;right:1rem;z-index:1;padding:.5rem;background-color:#fff;opacity:.85;"></button>'
+			. '<img alt="' . $desc . '" title="' . $title . '" src="' . $url . '" style="' . $size . '" />'
+			. '</div></div></div></div>';
+	}
+
 	/**
 	 * Affichage pour le contexte de comparaison de versions.
 	 *
@@ -248,16 +265,10 @@ class CollectorFieldImage extends CollectorField
 		}
 		$html .= '</div>';
  
-		// Modale plein format Bootstrap 5
-		$html .= '<div id="' . $modalId . '" class="modal fade" tabindex="-1" aria-hidden="true">'
-		       . '<div class="modal-dialog modal-lg modal-dialog-centered">'
-		       . '<div class="modal-content">'
-		       . '<div class="modal-header">'
-		       . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>'
-		       . '</div>'
-		       . '<div class="modal-body text-center">'
-		       . '<img src="' . htmlspecialchars($imageUrl) . '" alt="' . $imageDesc . '" class="img-fluid" />'
-		       . '</div></div></div></div>';
+		// Image agrandie
+		$path   = JPATH_SITE . '/' . ltrim(HTMLHelper::cleanImageURL($rawPath)->url, '/');
+		$taille = is_file($path) ? getimagesize($path) : false;
+		$html  .= $this->renderModal($modalId, htmlspecialchars($imageUrl), $taille ? $taille[0] : 800, $taille ? $taille[1] : 600, $imageDesc, $imageTitle);
  
 		return $html;
 	}
