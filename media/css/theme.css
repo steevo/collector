@@ -227,3 +227,116 @@ body.modal-open .modal.collector-modal .modal-footer {
 	max-width: none;
 	width: 100%;
 }
+
+/* Fenêtres de Joomla (choix d'une image, bouton « Média » de l'éditeur…) : Joomla ne les met en forme que dans
+   ses propres templates (Cassiopeia, Atum), et T4 leur impose une bande de 400 px sur toute la largeur
+   (dimensions écrites dans l'élément, d'où les !important) */
+joomla-dialog dialog {
+	box-sizing: border-box;
+	padding: 0;
+	margin: auto;
+	color: var(--collector-text);
+	background-color: var(--collector-bg);
+	border: 1px solid var(--collector-border);
+	border-radius: .5rem;
+	box-shadow: 0 .5rem 1.5rem var(--collector-shadow);
+}
+
+joomla-dialog dialog[open] {
+	display: flex;
+}
+
+joomla-dialog dialog::backdrop {
+	background-color: rgba(0, 0, 0, .5);
+}
+
+joomla-dialog[type="iframe"] dialog {
+	width: min(94vw, 1400px) !important;
+	max-width: none !important;
+	height: 88vh !important;
+	max-height: none;
+	overflow: hidden;
+}
+
+.joomla-dialog-container {
+	display: flex;
+	flex-flow: column;
+	width: 100%;
+	min-width: 0;
+}
+
+.joomla-dialog-header,
+.joomla-dialog-footer {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 1rem;
+	padding: .75rem 1rem;
+}
+
+.joomla-dialog-header {
+	border-bottom: 1px solid var(--collector-border);
+}
+
+.joomla-dialog-footer {
+	border-top: 1px solid var(--collector-border);
+}
+
+.joomla-dialog-header h3 {
+	margin: 0;
+	font-size: 1.1rem;
+}
+
+.joomla-dialog-header.empty,
+.joomla-dialog-footer.empty {
+	display: none;
+}
+
+.joomla-dialog-container .buttons-holder {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: flex-end;
+	gap: .75rem;
+}
+
+.joomla-dialog-body {
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+}
+
+joomla-dialog[type="iframe"] .joomla-dialog-body {
+	overflow: hidden;
+}
+
+joomla-dialog iframe.iframe-content {
+	display: block;
+	width: 100%;
+	max-width: none !important;
+	height: 100%;
+	border: 0;
+}
+
+.joomla-dialog-alert dialog,
+.joomla-dialog-confirm dialog {
+	width: 600px;
+	max-width: 90vw;
+	height: fit-content;
+}
+
+.joomla-dialog-alert .joomla-dialog-body,
+.joomla-dialog-confirm .joomla-dialog-body {
+	padding: 1rem;
+}
+
+@media (max-width: 767.98px) {
+	joomla-dialog[type="iframe"] dialog {
+		width: 100vw !important;
+		height: 100vh !important;
+		height: 100dvh !important;
+		border: 0;
+		border-radius: 0;
+	}
+}
