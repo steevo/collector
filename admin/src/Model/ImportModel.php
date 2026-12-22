@@ -511,7 +511,7 @@ class ImportModel extends ListModel
 	public function getDisplayData(int $collection, array $rawData, array $fields): array
 	{
 		$display = [];
-		$params  = new Registry(['show_emptyfield' => true]);
+		$params  = new Registry(['show_emptyfield' => true, 'text_only' => true]);
 
 		foreach ($fields as $field) {
 			$col       = $field->_field->tablecolumn;
@@ -603,7 +603,7 @@ class ImportModel extends ListModel
 		}
 
 		$display = [];
-		$params  = new Registry(['show_emptyfield' => true]);
+		$params  = new Registry(['show_emptyfield' => true, 'text_only' => true]);
 
 		foreach ($fields as $field) {
 			$col       = $field->_field->tablecolumn;
@@ -644,7 +644,8 @@ class ImportModel extends ListModel
 			if (!$values || !isset($labels[$col])) {
 				continue;
 			}
-			$conditions[] = $db->quoteName('h.' . $col) . ' IN (' . implode(',', array_map([$db, 'quote'], $values)) . ')';
+			$conditions[] = '(' . implode(' OR ', array_map(
+				fn($v) => $labels[$col]->getScopeCondition('h', $v, $db), $values)) . ')';
 			$shown = [];
 			foreach ($values as $value) {
 				$display = $this->getDisplayData($collection, [$col => $value], [$labels[$col]]);
@@ -661,7 +662,7 @@ class ImportModel extends ListModel
 			if ($value === null || $value === '' || $value === '0' || !isset($labels[$col])) {
 				continue;
 			}
-			$conditions[] = $db->quoteName('h.' . $col) . ' = ' . $db->quote($value);
+			$conditions[] = $labels[$col]->getScopeCondition('h', (string) $value, $db);
 			$display      = $this->getDisplayData($collection, [$col => $value], [$labels[$col]]);
 			$scopeText[]  = $labels[$col]->_field->field . ' = ' . ($display[$col] ?? $value);
 		}

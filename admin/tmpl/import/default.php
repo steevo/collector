@@ -731,7 +731,32 @@ function resolveDbId(input) {
     const target  = input.dataset.target;
     const options = (window._dbOptions && window._dbOptions[col]) || [];
     const val     = input.value.trim().toLowerCase();
-    const found   = options.find(o => o.content.toLowerCase() === val);
+    const byName  = name => options.find(o => o.content.toLowerCase() === name);
+    let found     = byName(val);
+
+    // Champ à plusieurs valeurs : « Résine ; Métal » (toutes doivent être dans la liste)
+    if (input.dataset.multiple) {
+        const parts = val.split(';').map(p => p.trim()).filter(p => p !== '');
+        if (!found && parts.length) {
+            const several = parts.map(byName);
+            if (several.every(o => o)) {
+                found = {id: [...new Set(several.map(o => o.id))].join(',')};
+            }
+        }
+
+        // Après un « ; », les suggestions complètent le texte déjà saisi
+        const list   = document.getElementById(input.getAttribute('list'));
+        const cut    = input.value.lastIndexOf(';');
+        const prefix = cut < 0 ? '' : input.value.slice(0, cut + 1) + ' ';
+        if (list && list.dataset.prefix !== prefix && (prefix || list.dataset.prefix)) {
+            list.dataset.prefix = prefix;
+            list.replaceChildren(...options.map(o => {
+                const opt = document.createElement('option');
+                opt.value = prefix + o.content;
+                return opt;
+            }));
+        }
+    }
 
     const hiddenInput = document.getElementById(target);
     if (hiddenInput) {

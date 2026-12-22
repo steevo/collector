@@ -31,6 +31,16 @@
 				description="COM_COLLECTOR_LIST_DESC"
 			/>
 			<field
+				name="multiple"
+				type="radio"
+				class="btn-group btn-group-yesno"
+				default="0"
+				label="COM_COLLECTOR_DEFINE_MULTIPLE"
+				description="COM_COLLECTOR_DEFINE_MULTIPLE_DESC">
+					<option value="0">JNO</option>
+					<option value="1">JYES</option>
+			</field>
+			<field
 				name="show_fieldlink"
 				type="radio"
 				class="btn-group btn-group-yesno"

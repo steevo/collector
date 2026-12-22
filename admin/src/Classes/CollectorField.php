@@ -464,6 +464,15 @@ class CollectorField
 	{
 		return $value;
 	}
+
+	/**
+	 * Texte d'une valeur donnée par setQuery(), sans mise en forme (balise « {champ:value} »
+	 * d'un template). Un type dont setQuery() donne autre chose qu'un texte lisible surcharge.
+	 */
+	public function getTextValue($value): string
+	{
+		return (string) $value;
+	}
 	
 	
 	/**
@@ -771,6 +780,15 @@ class CollectorField
 		]);
 
 		return $col . ' IN (' . implode(', ', array_map([$db, 'quote'], $variants)) . ')';
+	}
+
+	/**
+	 * Condition SQL : l'objet a exactement cette valeur (périmètre du fichier : objets de la base
+	 * de même nature que les lignes importées).
+	 */
+	public function getScopeCondition(string $tableAlias, string $value, object $db): string
+	{
+		return $db->quoteName($tableAlias . '.' . $this->_field->tablecolumn) . ' = ' . $db->quote($value);
 	}
 
 	/**

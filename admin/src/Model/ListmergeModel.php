@@ -14,6 +14,7 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\MVC\Model\BaseDatabaseModel;
+use Steevo\Component\Collector\Administrator\Classes\DefinedValues;
 use Steevo\Component\Collector\Administrator\Table\CollectorDefinedContentTable;
 use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
 
@@ -37,8 +38,9 @@ use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
  * correspondances de l'import qui la désignaient passent sur « aucune
  * association » (la cellule du fichier donne un champ vide).
  *
- * Un champ « define » ne contient qu'un seul id (jointure simple sur
- * #__collector_defined_content.id dans CollectorFieldDefine::setQuery).
+ * Un champ « define » contient l'id de sa valeur ou, s'il en accepte plusieurs,
+ * leurs ids séparés par des virgules (voir DefinedValues) : la valeur fusionnée
+ * est remplacée parmi les autres, sans doublon.
  *
  * @package  Collector
  */
@@ -163,15 +165,13 @@ class ListmergeModel extends BaseDatabaseModel
 			$byColl[$field->collection][] = $field;
 		}
 
-		$in = $ids ? ' IN (' . implode(',', array_map(fn ($id) => $db->quote((string) $id), $ids)) . ')' : null;
-
 		foreach ($byColl as $fields) {
 			$parts = [];
 
 			foreach ($fields as $field) {
 				$col     = $db->quoteName($field->tablecolumn);
 				$parts[] = 'SELECT id, item, state, ' . $col . ' AS v FROM ' . $db->quoteName($field->history)
-					. ' WHERE ' . ($in ? $col . $in : $col . ' <> ' . $db->quote(''));
+					. ' WHERE ' . ($ids ? DefinedValues::condition($col, $ids) : $col . ' <> ' . $db->quote(''));
 			}
 
 			$db->setQuery(
@@ -181,12 +181,30 @@ class ListmergeModel extends BaseDatabaseModel
 				. ' FROM (' . implode(' UNION ALL ', $parts) . ') AS x GROUP BY x.v'
 			);
 
-			foreach ($db->loadObjectList() ?: [] as $row) {
-				$id = (int) $row->v;
+			$rows    = $db->loadObjectList() ?: [];
+			$several = []; // valeurs présentes parmi d'autres : comptées à part
 
-				if (!$id) {
-					continue;
+			foreach ($rows as $row) {
+				if (count($values = DefinedValues::ids($row->v)) > 1) {
+					$several += array_flip($ids ? array_intersect($values, $ids) : $values);
 				}
+			}
+
+			$counts = array_filter($rows, fn ($row) => DefinedValues::ids($row->v) && !isset($several[(int) $row->v])
+				&& count(DefinedValues::ids($row->v)) === 1);
+
+			// Un objet peut avoir la valeur seule dans une version, et avec d'autres dans une autre
+			foreach (array_keys($several) as $id) {
+				$counts[] = $db->setQuery(
+					'SELECT ' . $id . ' AS v, COUNT(DISTINCT x.item) AS items,'
+					. ' COUNT(DISTINCT CASE WHEN x.state = 1 THEN x.item END) AS active,'
+					. ' COUNT(DISTINCT x.id) AS versions'
+					. ' FROM (' . implode(' UNION ALL ', $parts) . ') AS x WHERE ' . DefinedValues::condition('x.v', [$id])
+				)->loadObject();
+			}
+
+			foreach ($counts as $row) {
+				$id = (int) $row->v;
 
 				$usage[$id] ??= ['items' => 0, 'active' => 0, 'versions' => 0];
 				$usage[$id]['items']    += (int) $row->items;
@@ -217,7 +235,7 @@ class ListmergeModel extends BaseDatabaseModel
 						'COUNT(*) AS versions',
 					])
 					->from($db->quoteName($field->history))
-					->where($db->quoteName($field->tablecolumn) . ' = ' . $db->quote((string) $id))
+					->where(DefinedValues::condition($db->quoteName($field->tablecolumn), [$id]))
 			);
 			$row = $db->loadObject();
 
@@ -347,7 +365,7 @@ class ListmergeModel extends BaseDatabaseModel
 						$db->getQuery(true)
 							->select([$db->quoteName('item'), 'MAX(' . $db->quoteName('state') . ' = 1) AS active'])
 							->from($db->quoteName($field->history))
-							->where($col . ' = ' . $db->quote((string) $from))
+							->where(DefinedValues::condition($col, [$from]))
 							->group($db->quoteName('item'))
 					);
 
@@ -359,14 +377,24 @@ class ListmergeModel extends BaseDatabaseModel
 						}
 					}
 
-					$db->setQuery(
+					// Valeur seule, ou parmi d'autres (« 1447,372 »)
+					$used = $db->setQuery(
 						$db->getQuery(true)
-							->update($db->quoteName($field->history))
-							->set($col . ' = ' . $db->quote((string) $to))
-							->where($col . ' = ' . $db->quote((string) $from))
-					)->execute();
+							->select('DISTINCT ' . $col)
+							->from($db->quoteName($field->history))
+							->where(DefinedValues::condition($col, [$from]))
+					)->loadColumn() ?: [];
 
-					$stats['versions'] += (int) $db->getAffectedRows();
+					foreach ($used as $value) {
+						$db->setQuery(
+							$db->getQuery(true)
+								->update($db->quoteName($field->history))
+								->set($col . ' = ' . $db->quote(DefinedValues::replace($value, [$from => $to])))
+								->where($col . ' = ' . $db->quote($value))
+						)->execute();
+
+						$stats['versions'] += (int) $db->getAffectedRows();
+					}
 				}
 			}
 
@@ -504,15 +532,23 @@ class ListmergeModel extends BaseDatabaseModel
 					continue;
 				}
 
-				if ((string) ($col['empty'] ?? '') === (string) $id) {
-					$col['empty'] = '';
+				$empty = DefinedValues::replace($col['empty'] ?? '', [$id => '']);
+
+				if ($empty !== null) {
+					$col['empty'] = $empty;
 					$changed      = true;
 				}
 
 				foreach (is_array($col['values'] ?? null) ? array_keys($col['values']) : [] as $k) {
 					$pair = &$col['values'][$k];
 
-					if (is_array($pair) && (string) ($pair['db'] ?? '') === (string) $id) {
+					$left = is_array($pair) ? DefinedValues::replace($pair['db'] ?? '', [$id => '']) : null;
+
+					if ($left !== null && $left !== '') {
+						// Une des valeurs associées seulement : les autres restent
+						$pair['db'] = $left;
+						$changed    = true;
+					} elseif ($left === '') {
 						$pair['db']           = '';
 						$pair['create']       = '1';
 						$pair['create_label'] = ($pair['create_label'] ?? '') !== '' ? $pair['create_label'] : ($pair['file'] ?? '');
@@ -770,10 +806,10 @@ class ListmergeModel extends BaseDatabaseModel
 					}
 
 					foreach ($cols as $col) {
-						$value = $virtual[$col] ?? null;
+						$value = DefinedValues::replace($virtual[$col] ?? null, $map);
 
-						if (is_scalar($value) && $this->isId($value) && isset($map[(int) $value])) {
-							$virtual[$col] = (string) $map[(int) $value];
+						if ($value !== null) {
+							$virtual[$col] = $value;
 							$n++;
 						}
 					}
@@ -815,19 +851,19 @@ class ListmergeModel extends BaseDatabaseModel
 			}
 
 			$colMap = &$valueMapping[$col];
-			$empty  = $colMap['empty'] ?? null;
+			$empty  = DefinedValues::replace($colMap['empty'] ?? null, $map);
 
-			if (is_scalar($empty) && $this->isId($empty) && isset($map[(int) $empty])) {
-				$colMap['empty'] = (string) $map[(int) $empty];
+			if ($empty !== null) {
+				$colMap['empty'] = $empty;
 				$n++;
 			}
 
 			if (isset($colMap['values']) && is_array($colMap['values'])) {
 				foreach ($colMap['values'] as &$pair) {
-					$db = is_array($pair) ? ($pair['db'] ?? null) : null;
+					$db = is_array($pair) ? DefinedValues::replace($pair['db'] ?? null, $map) : null;
 
-					if (is_scalar($db) && $this->isId($db) && isset($map[(int) $db])) {
-						$pair['db'] = (string) $map[(int) $db];
+					if ($db !== null) {
+						$pair['db'] = $db;
 
 						// Valeur vidée : la cellule du fichier ne donne plus aucune valeur
 						if ($pair['db'] === '') {

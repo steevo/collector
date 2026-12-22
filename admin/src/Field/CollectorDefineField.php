@@ -16,6 +16,8 @@ namespace Steevo\Component\Collector\Administrator\Field;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Field\ListField;
 use Joomla\Database\DatabaseInterface;
+use Joomla\Registry\Registry;
+use Steevo\Component\Collector\Administrator\Classes\DefinedValues;
 
 defined('_JEXEC') or die;
 
@@ -28,6 +30,42 @@ defined('_JEXEC') or die;
 class CollectorDefineField extends ListField
 {
 	protected $type = 'CollectorDefine';
+
+	/** Champ à plusieurs valeurs : la valeur enregistrée (« 1447,372 ») devient la liste des ids */
+	public function setup(\SimpleXMLElement $element, $value, $group = null)
+	{
+		if ((string) $element['multiple'] === 'true')
+		{
+			$value = DefinedValues::ids($value);
+		}
+
+		return parent::setup($element, $value, $group);
+	}
+
+	/** Plusieurs valeurs : enregistrées sous la forme « 1447,372 » */
+	public function filter($value, $group = null, ?Registry $input = null)
+	{
+		if ($this->multiple)
+		{
+			return DefinedValues::join(DefinedValues::ids($value));
+		}
+
+		return parent::filter($value, $group, $input);
+	}
+
+	protected function getInput()
+	{
+		$html = parent::getInput();
+
+		// Le navigateur n'envoie rien quand plus aucune valeur n'est choisie : ce champ caché vide alors le champ
+		if ($this->multiple && !$this->disabled && !$this->readonly)
+		{
+			$name = preg_replace('/\[\]$/', '', $this->name);
+			$html = '<input type="hidden" name="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '" value="">' . $html;
+		}
+
+		return $html;
+	}
 	
 	protected function getOptions()
 	{
@@ -69,6 +107,15 @@ class CollectorDefineField extends ListField
 			$options[$i]->text = str_repeat('- ', $options[$i]->level-1) . $options[$i]->text;
 		}
 		
+		if ($this->multiple)
+		{
+			// Les valeurs choisies d'abord, dans leur ordre : il est conservé à l'enregistrement
+			$order = array_flip((array) $this->value);
+			usort($options, fn($a, $b) => ($order[$a->value] ?? PHP_INT_MAX) <=> ($order[$b->value] ?? PHP_INT_MAX));
+
+			return $options;
+		}
+
 		array_unshift($options,array('value' => 0, 'text' => ''));
 		
 		return $options;

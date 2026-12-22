@@ -14,6 +14,7 @@
 namespace Steevo\Component\Collector\Administrator\Classes\Field\Define;
 
 use Steevo\Component\Collector\Administrator\Classes\CollectorField;
+use Steevo\Component\Collector\Administrator\Classes\DefinedValues;
 use Steevo\Component\Collector\Administrator\Table\CollectorDefinedContentTable;
 use Joomla\CMS\Factory;
 use Steevo\Component\Collector\Administrator\Classes\ImportSimilarity;
@@ -64,6 +65,80 @@ class CollectorFieldDefine extends CollectorField
 		$this->_item = $item;
 		$this->_field = $field;
 	}
+
+	// ── Plusieurs valeurs (option « multiple » du champ) ─────────────────────
+	// La colonne contient alors les ids séparés par des virgules (voir DefinedValues) ;
+	// setQuery() donne ces ids, au lieu du libellé pour un champ à une seule valeur.
+
+	/** Le champ accepte-t-il plusieurs valeurs ? */
+	private function isMultiple(): bool
+	{
+		return !empty($this->_field->attribs['multiple']);
+	}
+
+	/**
+	 * Valeurs de la liste du champ, dans l'ordre demandé (celles qui n'existent plus sont ignorées).
+	 *
+	 * @param	int[]	$ids
+	 * @return	object[]	id, content, image, defined
+	 */
+	private function loadValues(array $ids): array
+	{
+		static $cache = [];
+
+		$defined = (int) ($this->_field->attribs['list'] ?? 0);
+		$missing = array_filter($ids, fn ($id) => !array_key_exists($defined . ':' . $id, $cache));
+
+		if ($missing) {
+			$db    = Factory::getContainer()->get(DatabaseInterface::class);
+			$query = $db->getQuery(true)
+				->select($db->quoteName(['id', 'content', 'image', 'defined']))
+				->from($db->quoteName('#__collector_defined_content'))
+				->whereIn($db->quoteName('id'), array_values($missing));
+
+			if ($defined) {
+				$query->where($db->quoteName('defined') . ' = ' . $defined);
+			}
+
+			$found = $db->setQuery($query)->loadObjectList('id') ?: [];
+
+			foreach ($missing as $id) {
+				$cache[$defined . ':' . $id] = $found[$id] ?? null;
+			}
+		}
+
+		return array_values(array_filter(array_map(fn ($id) => $cache[$defined . ':' . $id], $ids)));
+	}
+
+	/** Libellés de plusieurs valeurs : « Résine / Métal » */
+	private function valuesText($value): string
+	{
+		return implode(' / ', array_map(fn ($v) => $v->content, $this->loadValues(DefinedValues::ids($value))));
+	}
+
+	/** Condition SQL : l'objet a l'une des valeurs de la liste qui répondent à cette condition */
+	private function valuesCondition(string $where): string
+	{
+		$db    = Factory::getContainer()->get(DatabaseInterface::class);
+		$query = $db->getQuery(true)
+			->select($db->quoteName('id'))
+			->from($db->quoteName('#__collector_defined_content'))
+			->where($db->quoteName('defined') . ' = ' . (int) ($this->_field->attribs['list'] ?? 0))
+			->where($where);
+
+		return DefinedValues::condition('h.' . $this->_field->tablecolumn, $db->setQuery($query)->loadColumn() ?: []);
+	}
+
+	/** Dans un titre, plusieurs valeurs sont écrites en toutes lettres */
+	function displayInTitle($value)
+	{
+		return $this->getTextValue($value);
+	}
+
+	public function getTextValue($value): string
+	{
+		return $this->isMultiple() ? $this->valuesText($value) : parent::getTextValue($value);
+	}
 	
 	/**
 	 * Gets the action to do on submit
@@ -95,6 +170,11 @@ class CollectorFieldDefine extends CollectorField
 			'list'			=> $this->_field->attribs['list'],
 			'default'		=> ''
 		);
+
+		if ($this->isMultiple()) {
+			$attributes['multiple'] = 'true';
+			$attributes['layout']   = 'joomla.form.field.list-fancy-select';
+		}
 		
 		$this->directory = 'images/collector/define/' . $attributes['list'];
 		
@@ -110,6 +190,14 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	function setQuery(&$query)
 	{
+		if ($this->isMultiple()) {
+			// Les ids, à afficher un par un ; le tri se fait sur la première valeur
+			$query->select('h.' . $this->_field->tablecolumn);
+			$query->join('LEFT', '#__collector_defined_content AS d' . $this->_field->id . ' ON d' . $this->_field->id
+				. '.id = CAST(SUBSTRING_INDEX(h.' . $this->_field->tablecolumn . ", ',', 1) AS UNSIGNED)");
+			return;
+		}
+
 		$query->select('d'.$this->_field->id.'.content AS `'.$this->_field->tablecolumn.'`');
 		$query->join('LEFT', '#__collector_defined_content AS d'.$this->_field->id.' ON d'.$this->_field->id.'.id = h.'.$this->_field->tablecolumn);
 		return;
@@ -127,6 +215,9 @@ class CollectorFieldDefine extends CollectorField
 	{
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		$text = $db->quote('%' . $db->escape($search_all_value, true) . '%', false);
+		if ($this->isMultiple()) {
+			return $this->valuesCondition('LOWER(content) LIKE LOWER(' . $text . ')');
+		}
 		$where = 'LOWER(d'.$this->_field->id.'.content) LIKE LOWER(' . $text . ')';
 		return $where;
 	}
@@ -145,6 +236,10 @@ class CollectorFieldDefine extends CollectorField
 		if ( $value != '' )
 		{
 			// $query->where('h.'.$this->_field->tablecolumn.' = "'.$value.'"');
+			if ($this->isMultiple()) {
+				$query->where($this->valuesCondition('path LIKE ' . $query->quote('%|' . (int) $value . '|%')));
+				return true;
+			}
 			$query->where('d' . $this->_field->id . '.path LIKE ' . $query->quote('%|' . (int) $value . '|%'));
 			return true;
 		}
@@ -249,7 +344,12 @@ class CollectorFieldDefine extends CollectorField
 			
 			try
 			{
-				$optionsSelected = $db->loadObjectList('value');
+				$optionsSelected = [];
+				foreach ($db->loadColumn() ?: [] as $used) {
+					foreach (DefinedValues::ids($used) as $id) {
+						$optionsSelected[$id] = true;
+					}
+				}
 			}
 			catch (RuntimeException $e)
 			{
@@ -365,6 +465,10 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	public function displayImportedValue($value, $params)
 	{
+		if ($this->isMultiple()) {
+			return $this->display($value, false, $params);
+		}
+
 		$id = trim((string) $value);
 
 		if (ctype_digit($id) && (int) $id > 0) {
@@ -398,6 +502,10 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	function display($value,$listing=true,$params=array(),$itemId=0)
 	{
+		if ($this->isMultiple() && ($value === null || $value === '' || DefinedValues::isIds($value))) {
+			return parent::display($this->renderValues(DefinedValues::ids($value), $params), $listing, $params, $itemId);
+		}
+
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		$defined = (int) ($this->_field->attribs['list'] ?? 0);
 		
@@ -425,67 +533,109 @@ class CollectorFieldDefine extends CollectorField
 			$result = $db->loadObject();
 		}
 		
-		if ( $result != null )
+		$return = $result != null ? $this->renderValue($result, $params) : false;
+
+		return parent::display($return,$listing,$params,$itemId);
+	}
+
+	/**
+	 * Affichage d'une valeur de la liste : son image, sinon son libellé, avec le lien de recherche.
+	 *
+	 * @param	object				$result		Valeur (id, content, image, defined)
+	 * @param	JRegistry object	$params
+	 */
+	private function renderValue(object $result, $params): string
+	{
+		$db = Factory::getContainer()->get(DatabaseInterface::class);
+
+		if ( $this->hasImage($result, $params) )
 		{
-			if ( File::exists($result->image) )
+			$query = 'SELECT width, height';
+			$query .= ' FROM #__collector_defined';
+			$query .= ' WHERE id = "'.$result->defined.'"';
+
+			$db->setQuery( $query );
+
+			$image = $db->loadObject();
+
+			$imagePath=$result->image;
+			$imagePath=JPATH_SITE.'/'.$imagePath;
+			$taille=getimagesize($imagePath);
+			$largeur=$taille[0];
+			$hauteur=$taille[1];
+
+			$largeurmax = $image->width ? $image->width : $largeur;
+			$hauteurmax = $image->height ? $image->height : $hauteur;
+
+			if ( ($hauteur/$hauteurmax) < ($largeur/$largeurmax) )
 			{
-				$query = 'SELECT width, height';
-				$query .= ' FROM #__collector_defined';
-				$query .= ' WHERE id = "'.$result->defined.'"';
-
-				$db->setQuery( $query );
-
-				$image = $db->loadObject();
-
-				$imagePath=$result->image;
-				$imagePath=JPATH_SITE.'/'.$imagePath;
-				$taille=getimagesize($imagePath);
-				$largeur=$taille[0];
-				$hauteur=$taille[1];
-
-				$largeurmax = $image->width ? $image->width : $largeur;
-				$hauteurmax = $image->height ? $image->height : $hauteur;
-
-				if ( ($hauteur/$hauteurmax) < ($largeur/$largeurmax) )
+				if ($largeur < $largeurmax)
 				{
-					if ($largeur < $largeurmax)
-					{
-						$size= 'style="width:'.$largeur.'px;"';
-					}
-					else
-					{
-						$size= 'style="width:'.$largeurmax.'px;"';
-					}
+					$size= 'style="width:'.$largeur.'px;"';
 				}
 				else
 				{
-					if ($hauteur < $hauteurmax)
-					{
-						$size= 'style="height:'.$hauteur.'px;"';
-					}
-					else
-					{
-						$size= 'style="height:'.$hauteurmax.'px;"';
-					}
+					$size= 'style="width:'.$largeurmax.'px;"';
 				}
-				
-				$return = '<img src="'.$result->image.'" alt="'.$result->content.'" title="'.$result->content.'" '.$size.' />';
-			} else {
-				$return = $result->content;
+			}
+			else
+			{
+				if ($hauteur < $hauteurmax)
+				{
+					$size= 'style="height:'.$hauteur.'px;"';
+				}
+				else
+				{
+					$size= 'style="height:'.$hauteurmax.'px;"';
+				}
 			}
 			
-			if ($params && !$params->get('compare_view')) {
-				if ( ($this->_field->attribs['show_fieldlink'] ?? 0) && (!empty($this->_field->filter ?? null)) )
-				{
-					// $link = 'javascript:setSearchField(\'filter_field_'.$this->_field->tablecolumn.'\',\''.$value.'\')';
-					$link= 'index.php?option=com_collector&view=collection&id='.$this->_field->collection.'&reset=0&filterfield_'.$this->_field->tablecolumn.'='.$result->id;
-					$return = '<a href="'.Route::_($link).'">'.$return.'</a>';
-				}
-			}
+			$return = '<img src="'.$result->image.'" alt="'.$result->content.'" title="'.$result->content.'" '.$size.' />';
 		} else {
-			$return = false;
+			$return = $result->content;
 		}
-		return parent::display($return,$listing,$params,$itemId);
+		
+		if ($params && !$params->get('compare_view')) {
+			if ( ($this->_field->attribs['show_fieldlink'] ?? 0) && (!empty($this->_field->filter ?? null)) )
+			{
+				// $link = 'javascript:setSearchField(\'filter_field_'.$this->_field->tablecolumn.'\',\''.$value.'\')';
+				$link= 'index.php?option=com_collector&view=collection&id='.$this->_field->collection.'&reset=0&filterfield_'.$this->_field->tablecolumn.'='.$result->id;
+				$return = '<a href="'.Route::_($link).'">'.$return.'</a>';
+			}
+		}
+
+		return (string) $return;
+	}
+
+	/** Valeur affichée par son image ? Jamais avec l'option « text_only » (comparaisons de l'import) */
+	private function hasImage(object $value, $params): bool
+	{
+		return !($params && $params->get('text_only')) && File::exists((string) $value->image);
+	}
+
+	/**
+	 * Affichage de plusieurs valeurs, dans l'ordre enregistré : les images côte à côte,
+	 * les libellés séparés par « / ».
+	 *
+	 * @return	string|false
+	 */
+	private function renderValues(array $ids, $params)
+	{
+		$html = '';
+		$text = true;
+
+		foreach ($this->loadValues($ids) as $value) {
+			$isText = !$this->hasImage($value, $params);
+
+			if ($html !== '') {
+				$html .= $isText || $text ? ' / ' : ' ';
+			}
+
+			$html .= $this->renderValue($value, $params);
+			$text  = $isText;
+		}
+
+		return $html === '' ? false : $html;
 	}
 	
 	
@@ -546,15 +696,9 @@ class CollectorFieldDefine extends CollectorField
 
 					if ($dbId !== '') {
 						// Vérifier que l'ID existe encore en base
-						$db = Factory::getContainer()->get(DatabaseInterface::class);
-						$db->setQuery($db->getQuery(true)
-							->select('COUNT(*)')
-							->from('#__collector_defined_content')
-							->where('id = ' . (int) $dbId)
-							->where('defined = ' . $db->quote($this->_field->attribs['list']))
-						);
-						if ((int) $db->loadResult()) {
-							return $dbId; // ← ID valide
+						$valid = $this->existingIds($dbId);
+						if ($valid !== '') {
+							return $valid; // ← ID valide
 						}
 						// ID invalide → tomber sur les étapes suivantes (lookup + autocreate)
 					}
@@ -587,6 +731,12 @@ class CollectorFieldDefine extends CollectorField
 
 		if ($result) {
 			return (string) $result;
+		}
+
+		// Champ à plusieurs valeurs : « Résine / Métal » donne les deux
+		$several = $this->splitLabel($valueTrimmed, $mapping);
+		if ($several !== '') {
+			return $several;
 		}
 
 		// ── 4. Aucune correspondance → création automatique de la valeur ──────
@@ -676,6 +826,56 @@ class CollectorFieldDefine extends CollectorField
 		];
 	}
 	
+	/**
+	 * Ids d'une correspondance d'import qui existent encore dans la liste ;
+	 * un seul si le champ n'accepte pas plusieurs valeurs.
+	 */
+	private function existingIds(string $value): string
+	{
+		$ids = array_map(fn ($v) => (int) $v->id, $this->loadValues(DefinedValues::ids($value)));
+
+		return DefinedValues::join($this->isMultiple() ? $ids : array_slice($ids, 0, 1));
+	}
+
+	/**
+	 * Champ à plusieurs valeurs : ids désignés par un texte comme « Résine / Métal » ou « R/M ».
+	 * Chaque partie doit être le libellé d'une valeur de la liste, ou une valeur de fichier déjà
+	 * associée à une seule valeur ; sinon rien n'est deviné.
+	 */
+	private function splitLabel(string $label, array $mapping = []): string
+	{
+		$parts = array_values(array_filter(array_map('trim', preg_split('#[/;+]#', $label)), fn ($p) => $p !== ''));
+
+		if (!$this->isMultiple() || count($parts) < 2) {
+			return '';
+		}
+
+		$known = [];
+
+		foreach ((array) ($mapping['values'] ?? []) as $pair) {
+			$ids = DefinedValues::ids($pair['db'] ?? '');
+
+			if (count($ids) === 1) {
+				$known[mb_strtolower(trim((string) ($pair['file'] ?? '')))] = $ids[0];
+			}
+		}
+
+		$db = Factory::getContainer()->get(DatabaseInterface::class);
+		$db->setQuery($db->getQuery(true)
+			->select(['id', 'content'])
+			->from('#__collector_defined_content')
+			->where('defined = ' . (int) ($this->_field->attribs['list'] ?? 0))
+		);
+
+		foreach ($db->loadObjectList() ?: [] as $value) {
+			$known[mb_strtolower(trim($value->content))] = (int) $value->id;
+		}
+
+		$ids = array_map(fn ($p) => $known[mb_strtolower($p)] ?? 0, $parts);
+
+		return in_array(0, $ids, true) ? '' : $this->existingIds(DefinedValues::join($ids));
+	}
+
 	public function renderImportMapping(array $savedCol, array $fileValues): string
 	{
 		// Valider les IDs sauvegardés — réinitialiser si l'entrée a été supprimée
@@ -685,13 +885,8 @@ class CollectorFieldDefine extends CollectorField
 			foreach ($savedCol['values'] as $idx => &$pair) {
 				$dbId = (string) ($pair['db'] ?? '');
 				if ($dbId === '') continue;
-				$db->setQuery($db->getQuery(true)
-					->select('COUNT(*)')
-					->from('#__collector_defined_content')
-					->where('id = ' . (int) $dbId)
-					->where('defined = ' . $db->quote($defined))
-				);
-				if (!(int) $db->loadResult()) {
+				$pair['db'] = $this->existingIds($dbId);
+				if ($pair['db'] === '') {
 					// L'ID n'existe plus → réinitialiser pour permettre re-création
 					$pair['db']           = '';
 					$pair['create']       = '1';
@@ -708,6 +903,7 @@ class CollectorFieldDefine extends CollectorField
 		$colEsc     = htmlspecialchars($col, ENT_QUOTES);
 		$datalistId = 'dl-' . $colEsc;
 		$noMap      = Text::_('COM_COLLECTOR_IMPORT_DEFINE_NO_MAP');
+		$multiple   = $this->isMultiple();
 
 		$dbIdToName = [];
 		$dbNameToId = [];
@@ -729,7 +925,9 @@ class CollectorFieldDefine extends CollectorField
 				. ' GROUP BY h.' . $db->quoteName($col)
 			);
 			foreach ($db->loadObjectList() ?: [] as $u) {
-				$usage[(string) $u->v] = (int) $u->n;
+				foreach (DefinedValues::ids($u->v) as $id) {
+					$usage[(string) $id] = ($usage[(string) $id] ?? 0) + (int) $u->n;
+				}
 			}
 		} catch (\Throwable $e) {
 			$usage = [];
@@ -754,9 +952,19 @@ class CollectorFieldDefine extends CollectorField
 		$hasEmptyInFile = in_array('', $fileValues, true);
 		$nonEmptyVals   = array_values(array_filter($fileValues, fn($v) => $v !== ''));
 		$savedEmpty     = (string)($savedCol['empty'] ?? '');
-		$savedEmptyName = $dbIdToName[$savedEmpty] ?? '';
+		// Libellé des valeurs associées (« Résine ; Métal » s'il y en a plusieurs)
+		$names          = fn (string $value): string => implode(' ; ', array_filter(
+			array_map(fn ($id) => $dbIdToName[(string) $id] ?? '', DefinedValues::ids($value))
+		));
+		$savedEmptyName = $names($savedEmpty);
 
 		ob_start(); ?>
+
+		<?php if ($multiple): ?>
+		<p class="small text-muted mb-2">
+		  <span class="icon-info-circle me-1" aria-hidden="true"></span><?php echo Text::_('COM_COLLECTOR_IMPORT_DEFINE_MULTIPLE_HINT'); ?>
+		</p>
+		<?php endif; ?>
 
 		<datalist id="<?php echo $datalistId; ?>">
 		  <?php foreach ($mapCfg['options'] as $opt): ?>
@@ -802,6 +1010,7 @@ class CollectorFieldDefine extends CollectorField
 					   list="<?php echo $datalistId; ?>"
 					   data-col="<?php echo $colEsc; ?>"
 					   data-target="empty-db-<?php echo $colEsc; ?>"
+					   <?php echo $multiple ? 'data-multiple="1"' : ''; ?>
 					   placeholder="<?php echo $noMap; ?>"
 					   value="<?php echo htmlspecialchars($savedEmptyName, ENT_QUOTES); ?>"
 					   oninput="resolveDbId(this)">
@@ -826,7 +1035,7 @@ class CollectorFieldDefine extends CollectorField
 		  <?php endif; ?>
 
 		  <?php foreach ($nonEmptyVals as $rowIdx => $fileVal):
-			  $autoId      = $dbNameToId[mb_strtolower(trim($fileVal))] ?? '';
+			  $autoId      = $dbNameToId[mb_strtolower(trim($fileVal))] ?? $this->splitLabel($fileVal, $savedCol);
 			  $savedPair = [];
 			  foreach (($savedCol['values'] ?? []) as $pair) {
 				if (mb_strtolower(trim((string)($pair['file'] ?? ''))) === mb_strtolower($fileVal)) {
@@ -836,7 +1045,8 @@ class CollectorFieldDefine extends CollectorField
 			  }
 			  $savedFile   = $savedPair['file'] ?? $fileVal;
 			  $savedDbId   = (string)($savedPair['db'] ?? $autoId);
-			  $savedDbName = $dbIdToName[$savedDbId] ?? '';
+			  $savedDbName = $names($savedDbId);
+			  $several     = count(DefinedValues::ids($savedDbId)) > 1;
 			  $rowId       = $colEsc . '-' . $rowIdx;
 		  ?>
 		  <tr>
@@ -851,6 +1061,7 @@ class CollectorFieldDefine extends CollectorField
 					   list="<?php echo $datalistId; ?>"
 					   data-col="<?php echo $colEsc; ?>"
 					   data-target="db-id-<?php echo $rowId; ?>"
+					   <?php echo $multiple ? 'data-multiple="1"' : ''; ?>
 					   value="<?php echo htmlspecialchars($savedDbName, ENT_QUOTES); ?>"
 					   oninput="resolveDbId(this)">
 				<input type="hidden"
@@ -859,9 +1070,9 @@ class CollectorFieldDefine extends CollectorField
 					   value="<?php echo htmlspecialchars($savedDbId, ENT_QUOTES); ?>">
 			  </div>
 			  <?php
-				$chosenCount = $savedDbId !== '' ? ($usage[$savedDbId] ?? 0) : null;
+				$chosenCount = $savedDbId !== '' && !$several ? ($usage[$savedDbId] ?? 0) : null;
 				// Suggestions utiles seulement si elles servent à plus d'objets que la valeur choisie
-				$suggestions = array_values(array_filter(
+				$suggestions = $several ? [] : array_values(array_filter(
 					$suggest($fileVal, $savedDbId),
 					fn($s) => $chosenCount === null || $s['n'] > $chosenCount
 				));
@@ -1110,7 +1321,36 @@ class CollectorFieldDefine extends CollectorField
 		if ($this->isEmptyValue($value)) {
 			return '';
 		}
+		// Plusieurs valeurs : les mêmes dans un autre ordre ne sont pas une différence
+		if (str_contains($value, DefinedValues::SEPARATOR) && DefinedValues::isIds($value)) {
+			$ids = DefinedValues::ids($value);
+			sort($ids);
+
+			return DefinedValues::join($ids);
+		}
 		return $value;
+	}
+
+	/** Mêmes valeurs, quel que soit leur ordre */
+	public function getSearchCondition(string $tableAlias, string $value, object $db): string
+	{
+		$ids = $this->isMultiple() ? DefinedValues::ids($value) : [];
+
+		if (!$ids) {
+			return parent::getSearchCondition($tableAlias, $value, $db);
+		}
+
+		$col  = $db->quoteName($tableAlias . '.' . $this->_field->tablecolumn);
+		$cond = array_map(fn ($id) => DefinedValues::condition($col, [$id]), $ids);
+
+		return '(' . implode(' AND ', $cond) . ' AND LENGTH(' . $col . ') - LENGTH(REPLACE(' . $col . ", ',', '')) = " . (count($ids) - 1) . ')';
+	}
+
+	public function getScopeCondition(string $tableAlias, string $value, object $db): string
+	{
+		return $this->isMultiple()
+			? $this->getSearchCondition($tableAlias, $value, $db)
+			: parent::getScopeCondition($tableAlias, $value, $db);
 	}
 
 	/** Pas de valeur : "", "0", ou valeur de liste au libellé vide */
@@ -1121,7 +1361,7 @@ class CollectorFieldDefine extends CollectorField
 		}
 		$value = trim($value);
 
-		return ctype_digit($value) && trim($this->valueLabel($value)) === '';
+		return DefinedValues::isIds($value) && trim($this->valueLabel($value)) === '';
 	}
 
 	// ── Import : ressemblance ────────────────────────────────────────────────
@@ -1137,6 +1377,15 @@ class CollectorFieldDefine extends CollectorField
 	/** Même valeur, ou libellés proches (Star-Model / Star-Models) */
 	public function similarityScore(string $importValue, string $baseValue): float
 	{
+		if (str_contains($importValue . $baseValue, DefinedValues::SEPARATOR)
+			&& DefinedValues::isIds($importValue) && DefinedValues::isIds($baseValue)) {
+			// Plusieurs valeurs : part des valeurs communes
+			$a = DefinedValues::ids($importValue);
+			$b = DefinedValues::ids($baseValue);
+
+			return count(array_intersect($a, $b)) / max(1, count(array_unique(array_merge($a, $b))));
+		}
+
 		return $importValue === $baseValue
 			? 1.0
 			: ImportSimilarity::labelScore($this->valueLabel($importValue), $this->valueLabel($baseValue));
@@ -1149,7 +1398,7 @@ class CollectorFieldDefine extends CollectorField
 
 	public function isSimilarityKeyEqual(string $importValue, string $baseValue): bool
 	{
-		return trim($importValue) === trim($baseValue);
+		return $this->normalizeForComparison(trim($importValue)) === $this->normalizeForComparison(trim($baseValue));
 	}
 
 	/** Libellé d'une valeur (identifiant, ou « new:<libellé> » en simulation) */
@@ -1167,6 +1416,10 @@ class CollectorFieldDefine extends CollectorField
 			}
 		}
 
+		if (str_contains($id, DefinedValues::SEPARATOR) && DefinedValues::isIds($id)) {
+			return implode(' / ', array_filter(array_map(fn ($i) => self::$valueLabels[$i] ?? '', DefinedValues::ids($id))));
+		}
+
 		return self::$valueLabels[(int) $id] ?? $id;
 	}
 
@@ -1179,6 +1432,10 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	function rebuild($value)
 	{
+		if ($this->isMultiple()) {
+			return $this->valuesText($value);
+		}
+
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		
 		$query = 'SELECT content, image, defined';

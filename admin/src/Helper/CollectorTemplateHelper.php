@@ -247,7 +247,7 @@ abstract class CollectorTemplateHelper
                 case 'label':
                     return htmlspecialchars(Text::_($byName[$name]->_field->field), ENT_QUOTES, 'UTF-8');
                 case 'value':
-                    return htmlspecialchars(strip_tags((string) ($item->$name ?? '')), ENT_QUOTES, 'UTF-8');
+                    return htmlspecialchars(strip_tags($byName[$name]->getTextValue($item->$name ?? '')), ENT_QUOTES, 'UTF-8');
                 case 'text':
                     return htmlspecialchars(static::plainText($display($name)), ENT_QUOTES, 'UTF-8');
                 case 'url':

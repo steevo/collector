@@ -5,6 +5,7 @@ defined('_JEXEC') or die;
 
 use Joomla\CMS\MVC\Model\BaseDatabaseModel;
 use Joomla\CMS\Language\Text;
+use Steevo\Component\Collector\Administrator\Classes\DefinedValues;
 use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
 
 class ToolsModel extends BaseDatabaseModel
@@ -467,7 +468,7 @@ class ToolsModel extends BaseDatabaseModel
 					   ->where($db->quoteName($field->tablecolumn) . ' IS NOT NULL')
 					   ->where($db->quoteName($field->tablecolumn) . ' != \'\'')
 				);
-				$usedIds = $db->loadColumn() ?: [];
+				$usedIds = array_merge(...array_map([DefinedValues::class, 'ids'], $db->loadColumn() ?: []));
 			} catch (\Exception $e) {
 				continue; // table inexistante ou colonne absente
 			}

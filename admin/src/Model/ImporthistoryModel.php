@@ -6,6 +6,7 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\MVC\Model\ListModel;
+use Steevo\Component\Collector\Administrator\Classes\DefinedValues;
 use Steevo\Component\Collector\Administrator\Classes\ImportSimilarity;
 use Steevo\Component\Collector\Administrator\Table\CollectorItemsTable;
 use Steevo\Component\Collector\Administrator\Table\CollectorDefinedContentTable;
@@ -365,14 +366,20 @@ class ImporthistoryModel extends ListModel
 
             foreach ($map as &$col) {
                 if (!is_array($col)) continue;
-                if ((string) ($col['empty'] ?? '') === (string) $valueId) {
-                    $col['empty'] = '';
+                $empty = DefinedValues::replace($col['empty'] ?? '', [$valueId => '']);
+                if ($empty !== null) {
+                    $col['empty'] = $empty;
                     $changed      = true;
                 }
                 if (!isset($col['values']) || !is_array($col['values'])) continue;
                 // Par référence sur le tableau lui-même (pas sur une copie)
                 foreach ($col['values'] as &$pair) {
-                    if ((string) ($pair['db'] ?? '') === (string) $valueId) {
+                    // Une des valeurs associées seulement : les autres restent
+                    $left = DefinedValues::replace($pair['db'] ?? '', [$valueId => '']);
+                    if ($left !== null && $left !== '') {
+                        $pair['db'] = $left;
+                        $changed    = true;
+                    } elseif ($left === '') {
                         $pair['db']           = '';
                         $pair['create']       = '1';
                         $pair['create_label'] = ($pair['create_label'] ?? '') !== '' ? $pair['create_label'] : ($pair['file'] ?? '');
