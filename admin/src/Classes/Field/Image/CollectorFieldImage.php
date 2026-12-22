@@ -17,6 +17,10 @@ use Steevo\Component\Collector\Administrator\Classes\CollectorField;
 use Joomla\CMS\Factory;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Uri\Uri;
+use Joomla\Database\DatabaseInterface;
+use Joomla\Filesystem\File;
+use Joomla\Input\Input;
 
 defined('_JEXEC') or die;
 
@@ -78,10 +82,57 @@ class CollectorFieldImage extends CollectorField
 	{
 		$attributes = array(
 			'directory'		=> $this->directory,
-			'size'			=> "60"
+			'size'			=> "60",
+			// Envoi d'une image par un membre sans accès aux médias (CollectorImageField)
+			'fieldid'		=> (int) $this->_field->id
 		);
 		
 		return parent::getFieldAttributes($attributes);
+	}
+	
+	/**
+	 * Image envoyée depuis le formulaire (« action » : upload), ou retirée (remove).
+	 *
+	 * L'image envoyée juste avant pour ce champ, puis remplacée ou retirée, est supprimée du serveur. Seules le
+	 * sont les images envoyées pendant cette session, et qu'aucune version d'objet n'utilise.
+	 */
+	public function formRequest(Input $input): array
+	{
+		$session = Factory::getApplication()->getSession();
+		$sent    = (array) $session->get('com_collector.image_uploads', []);
+		$result  = [];
+
+		if ($input->getCmd('action') !== 'remove') {
+			$path   = ImageUpload::store($input->files->get('file', null, 'raw'), 'images/' . $this->directory . '/envois');
+			$sent[] = $path;
+			$result = ['path' => $path, 'url' => Uri::root(true) . '/' . $path];
+		}
+
+		$previous = $input->getString('previous', '');
+
+		if (\in_array($previous, $sent, true) && !$this->isUsed($previous)) {
+			File::delete(JPATH_ROOT . '/' . $previous);
+			$sent = array_diff($sent, [$previous]);
+		}
+
+		$session->set('com_collector.image_uploads', array_values($sent));
+
+		return $result;
+	}
+
+	/**
+	 * Une version d'objet de la collection utilise-t-elle cette image, dans ce champ ?
+	 */
+	private function isUsed(string $path): bool
+	{
+		$db = Factory::getContainer()->get(DatabaseInterface::class);
+
+		return (bool) $db->setQuery(
+			$db->getQuery(true)
+				->select('COUNT(*)')
+				->from($db->quoteName('#__collector_items_history_' . (int) $this->_collection))
+				->where($db->quoteName($this->_field->tablecolumn) . ' LIKE ' . $db->quote($db->escape($path, true) . '%', false))
+		)->loadResult();
 	}
 	
 	/**

@@ -21,6 +21,7 @@ use Joomla\Filesystem\File;
 use Joomla\Filesystem\Path;
 use Joomla\CMS\Form\Field\RadioField;
 use Joomla\CMS\Form\Form;
+use Joomla\CMS\Language\Text;
 use Joomla\Form\Formfield;
 use Joomla\Service\Provider\Database;
 use Joomla\Table\Table;
@@ -200,6 +201,23 @@ class CollectorField
 		
 		$result = array_merge($standardAttributes, $attributes);
 		return $result;
+	}
+	
+	/**
+	 * Action propre au type de champ pendant la saisie d'un objet sur le site (envoi d'un fichier…), appelée
+	 * par la tâche « field.request ». Les droits sur l'objet sont déjà vérifiés.
+	 *
+	 * Can be overloaded/supplemented by the child class
+	 *
+	 * @param	\Joomla\Input\Input	$input	Requête
+	 *
+	 * @return	array	Données renvoyées au formulaire
+	 *
+	 * @throws	\RuntimeException	Action refusée (message destiné à l'utilisateur)
+	 */
+	public function formRequest(\Joomla\Input\Input $input): array
+	{
+		throw new \RuntimeException(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 403);
 	}
 	
 	/**
