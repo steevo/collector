@@ -110,6 +110,63 @@ class CollectorFieldDefine extends CollectorField
 		return array_values(array_filter(array_map(fn ($id) => $cache[$defined . ':' . $id], $ids)));
 	}
 
+	/** Dans un filtre : les objets sans valeur, à côté des ids (« empty,56 ») */
+	private const FILTER_EMPTY = 'empty';
+
+	/**
+	 * Contenu d'un filtre : ids cherchés, précédés de FILTER_EMPTY si les objets sans valeur le sont aussi.
+	 *
+	 * @return	string[]
+	 */
+	private function filterValues($value): array
+	{
+		$parts = array_map(
+			fn ($part) => is_scalar($part) ? trim((string) $part) : '',
+			is_array($value) ? $value : explode(DefinedValues::SEPARATOR, (string) $value)
+		);
+
+		return array_merge(
+			in_array(self::FILTER_EMPTY, $parts, true) ? [self::FILTER_EMPTY] : [],
+			array_map('strval', DefinedValues::ids(array_filter($parts, 'ctype_digit')))
+		);
+	}
+
+	/** Peut-on chercher plusieurs valeurs à la fois ? Oui, sauf si l'option du champ dit non */
+	private function isMultipleFilter(): bool
+	{
+		return (bool) ($this->_field->attribs['filter_multiple'] ?? 1);
+	}
+
+	/**
+	 * Zone de recherche : choix de plusieurs valeurs, avec saisie pour les trouver.
+	 * Le champ caché transporte le filtre (« 56,755 », voir filterValues()) : il reste un texte pour les
+	 * pages qui le mémorisent, et une sélection vidée est bien envoyée.
+	 */
+	private function multipleFilter(array $options, $value, bool $required): string
+	{
+		$name     = 'filterfield_' . $this->_field->tablecolumn;
+		$selected = $this->filterValues($value);
+
+		Text::script('JGLOBAL_SELECT_NO_RESULTS_MATCH');
+		Text::script('JGLOBAL_SELECT_PRESS_TO_SELECT');
+		Factory::getApplication()->getDocument()->getWebAssetManager()
+			->usePreset('choicesjs')
+			->useScript('webcomponent.field-fancy-select');
+
+		$copy = "document.getElementById('" . $name . "').value = Array.from(this.selectedOptions, (o) => o.value).join('"
+			. DefinedValues::SEPARATOR . "')";
+		$attr = 'multiple autocomplete="off" data-max-results="50" onchange="' . $copy . '"'
+			. ' aria-label="' . htmlspecialchars($this->_field->field, ENT_QUOTES) . '"';
+
+		return '<input type="hidden" autocomplete="off" id="' . $name . '" name="' . $name . '"'
+			. ($required ? ' class="required"' : '')
+			. ' value="' . implode(DefinedValues::SEPARATOR, $selected) . '">'
+			. '<joomla-field-fancy-select class="collector-filter-multiple" placeholder="'
+			. htmlspecialchars(Text::_('JSELECT'), ENT_QUOTES) . '">'
+			. HTMLHelper::_('select.genericlist', $options, '', $attr, 'value', 'text', $selected, $name . '_values')
+			. '</joomla-field-fancy-select>';
+	}
+
 	/** Libellés de plusieurs valeurs : « Résine / Métal » */
 	private function valuesText($value): string
 	{
@@ -233,17 +290,32 @@ class CollectorFieldDefine extends CollectorField
 	 */
 	function setFilterWhereClause(&$query,$value,$params)
 	{
-		if ( $value != '' )
-		{
-			// $query->where('h.'.$this->_field->tablecolumn.' = "'.$value.'"');
-			if ($this->isMultiple()) {
-				$query->where($this->valuesCondition('path LIKE ' . $query->quote('%|' . (int) $value . '|%')));
-				return true;
-			}
-			$query->where('d' . $this->_field->id . '.path LIKE ' . $query->quote('%|' . (int) $value . '|%'));
-			return true;
+		if ($value === null || $value === '' || $value === []) {
+			return false;
 		}
-		return false;
+
+		$values = $this->filterValues($value);
+		$table  = 'd' . $this->_field->id;
+		$where  = [];
+
+		// Sans valeur : ce que setQuery() ne relie à aucune valeur de la liste, ou à une valeur sans libellé
+		if (in_array(self::FILTER_EMPTY, $values, true)) {
+			$where[] = $table . '.id IS NULL OR TRIM(' . $table . ".content) = ''";
+			array_shift($values);
+		}
+
+		// Plusieurs valeurs cherchées (« 56,755 ») : les objets qui ont l'une d'elles, ou l'une de leurs sous-valeurs
+		if ($values) {
+			$paths   = fn (string $column) => implode(' OR ', array_map(
+				fn ($id) => $column . ' LIKE ' . $query->quote('%|' . $id . '|%'),
+				$values
+			));
+			$where[] = $this->isMultiple() ? $this->valuesCondition('(' . $paths('path') . ')') : $paths($table . '.path');
+		}
+
+		$query->where('(' . (implode(' OR ', $where) ?: '0 = 1') . ')');
+
+		return true;
 	}
 	
 	/**
@@ -319,6 +391,7 @@ class CollectorFieldDefine extends CollectorField
 		}
 		
 		$optionsSelected = null;
+		$withoutValue    = true;
 
 		// Filter unselected items
 		if ( ($this->_field->attribs['hide_unselected']) && ($menu == false) ) {
@@ -327,6 +400,8 @@ class CollectorFieldDefine extends CollectorField
 				->from('#__collector_items_history_' . $this->_field->collection . ' AS h')
 				->join('LEFT', $db->quoteName('#__collector_items') . ' AS i ON h.item = i.id');
 
+			// Version en vigueur seulement : une valeur qui ne sert plus que dans une ancienne version ne trouverait rien
+			$query->where('h.state = 1');
 			$query->where('i.access IN ('.$groups.')');
 			// Filter by start and end dates.
 			if ((!$user->authorise('core.edit.state', 'com_collector.collection.'.(int) $this->_field->collection)) &&  (!$user->authorise('core.edit', 'com_collector.collection.'.(int) $this->_field->collection))){
@@ -345,10 +420,13 @@ class CollectorFieldDefine extends CollectorField
 			try
 			{
 				$optionsSelected = [];
+				$withoutValue    = false;
 				foreach ($db->loadColumn() ?: [] as $used) {
-					foreach (DefinedValues::ids($used) as $id) {
+					$ids = DefinedValues::ids($used);
+					foreach ($ids as $id) {
 						$optionsSelected[$id] = true;
 					}
+					$withoutValue = $withoutValue || !$ids;
 				}
 			}
 			catch (RuntimeException $e)
@@ -360,8 +438,10 @@ class CollectorFieldDefine extends CollectorField
 		// Chaque valeur suivie de ses enfants ; une valeur sans objet reste si l'un d'eux est utilisé
 		$options = DefinedValues::tree($options, $optionsSelected === null ? null : array_keys($optionsSelected));
 
-		array_unshift($options,array('value' => '', 'text' => ''));
-		
+		if ($withoutValue) {
+			array_unshift($options, (object) ['value' => self::FILTER_EMPTY, 'text' => Text::_('COM_COLLECTOR_DEFINE_FILTER_EMPTY')]);
+		}
+
 		// Initialize some field attributes.
 		if ( $params && (!$params->get('show_entire_listing',true)) && ($menu == false) ) {
 			$requiredparams = $params->get('required');
@@ -392,7 +472,9 @@ class CollectorFieldDefine extends CollectorField
 			if ($menu == true) {
 				$html[] = '</td><td>';
 			}
-			$html[] = HTMLHelper::_('select.genericlist', $options, $prefix.'filterfield_'.$this->_field->tablecolumn.$suffix, trim($attr), 'value', 'text', $value);
+			$html[] = $this->isMultipleFilter() && !$menu
+				? $this->multipleFilter($options, $value, str_contains($required, 'star'))
+				: HTMLHelper::_('select.genericlist', [['value' => '', 'text' => ''], ...$options], $prefix.'filterfield_'.$this->_field->tablecolumn.$suffix, trim($attr), 'value', 'text', $value);
 		}
 		else
 		{

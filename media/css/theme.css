@@ -54,6 +54,25 @@ table.category > :not(caption) > * > * a:not(.btn) {
 	opacity: 1;
 }
 
+/* Choix de plusieurs valeurs (Choices.js) : zone de recherche et formulaire d'objet */
+.choices {
+	--choices-text-color: var(--collector-text);
+	--choices-bg-color: var(--collector-bg);
+	--choices-bg-color-dropdown: var(--collector-bg);
+	--choices-keyline-color: var(--collector-border);
+	--choices-highlighted-color: var(--collector-bg-hover);
+	--choices-border-radius: .375rem;
+}
+
+.choices .choices__input {
+	color: var(--collector-text);
+}
+
+.choices .choices__input::placeholder {
+	color: var(--collector-muted);
+	opacity: 1;
+}
+
 /* Onglets Joomla (fiche détaillée, formulaire) : couleurs claires figées par Joomla,
    en onglets comme en accordéon (petits écrans) */
 html joomla-tab > joomla-tab-element,

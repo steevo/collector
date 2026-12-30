@@ -111,7 +111,7 @@ foreach ( $this->fields as $field )
 	// « submit » et peut contenir plusieurs champs texte, le navigateur ne l'enverrait donc pas lui-même)
 	document.addEventListener('keydown', function (e) {
 		var t = e.target;
-		if (e.key !== 'Enter' || e.isComposing || !t.form || t.form.id !== 'adminForm' || !t.closest('.search-area')) return;
+		if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || !t.form || t.form.id !== 'adminForm' || !t.closest('.search-area')) return;
 		if (['text', 'search', 'number', 'date', 'email', 'tel'].indexOf(t.type) === -1) return;
 		e.preventDefault();
 		t.dispatchEvent(new Event('change', { bubbles: true }));

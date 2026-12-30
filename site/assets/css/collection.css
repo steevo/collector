@@ -21,6 +21,27 @@ fieldset.filters .search-area {
 	text-align: left;
 	display: inline-block;
 	margin-left: 10px;
+	vertical-align: bottom;
+}
+
+/* Recherche de plusieurs valeurs : largeur fixe, la zone ne bouge pas quand on en ajoute */
+.collector-filter-multiple {
+	display: block;
+	width: 14rem;
+	max-width: 100%;
+}
+
+.collector-filter-multiple .choices {
+	margin-bottom: 0;
+}
+
+/* « Cliquer pour sélectionner » recouvrirait le nom dans un menu étroit */
+.collector-filter-multiple .choices__list--dropdown .choices__item--selectable[data-select-text] {
+	padding-right: 10px;
+}
+
+.collector-filter-multiple .choices__list--dropdown .choices__item--selectable[data-select-text]::after {
+	display: none;
 }
 
 
