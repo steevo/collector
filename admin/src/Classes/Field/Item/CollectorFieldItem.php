@@ -95,7 +95,7 @@ class CollectorFieldItem extends CollectorField
 	{
 		$db = Factory::getContainer()->get(DatabaseInterface::class);
 		$text = $db->quote('%' . $db->escape($search_all_value, true) . '%', false);
-		$where = 'LOWER(o'.$this->_field->id.'.fulltitle LIKE LOWER(' . $text . ')';
+		$where = 'LOWER(o'.$this->_field->id.'.fulltitle) LIKE LOWER(' . $text . ')';
 		return $where;
 	}
 	

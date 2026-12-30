@@ -7,6 +7,7 @@ use Joomla\CMS\Factory;
 use Joomla\CMS\MVC\Model\ListModel;
 use Joomla\Registry\Registry;
 use Steevo\Component\Collector\Administrator\Classes\CollectorField;
+use Steevo\Component\Collector\Administrator\Classes\SearchWords;
 
 class UsercollectionModel extends ListModel
 {
@@ -274,7 +275,6 @@ class UsercollectionModel extends ListModel
         }
 
         // Filtres champs
-        $whereSearch = [];
         foreach ($fields as $field) {
             if ($field->_field->filter == 1) {
                 $nameFilter  = 'filterfield_' . $field->_field->tablecolumn;
@@ -284,14 +284,9 @@ class UsercollectionModel extends ListModel
 					$field->setFilterWhereClause($query, $filterValue, $params);
                 }
             }
-            $searchAll = $this->getState('filter.filter_search_all');
-            if ($searchAll !== '') {
-                $whereSearch[] = $field->getSearchWhereClause($query, $searchAll);
-            }
         }
-        if (!empty($whereSearch)) {
-            $query->where('(' . implode(' OR ', $whereSearch) . ')');
-        }
+
+        SearchWords::apply($query, $fields, $this->getState('filter.filter_search_all'));
 
         return $query;
     }

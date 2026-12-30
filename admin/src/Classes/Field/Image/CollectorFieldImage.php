@@ -336,6 +336,19 @@ class CollectorFieldImage extends CollectorField
 		return $value;
 	}
 	
+	/**
+	 * Recherche dans le nom du fichier seulement : les noms de dossiers (« images/collector/collections/2 »)
+	 * sont communs à beaucoup d'objets et répondraient à des mots courants.
+	 */
+	function getSearchWhereClause(&$query, $search_all_value)
+	{
+		$db     = Factory::getContainer()->get(DatabaseInterface::class);
+		$text   = $db->quote('%' . $db->escape($search_all_value, true) . '%', false);
+		$column = 'h.' . $this->_field->tablecolumn;
+
+		return 'LOWER(SUBSTRING_INDEX(SUBSTRING_INDEX(' . $column . ", '#', 1), '/', -1)) LIKE LOWER(" . $text . ')';
+	}
+
 	public function normalizeForComparison(string $value): string
 	{
 		// "||||||" (uniquement des pipes) est équivalent à vide

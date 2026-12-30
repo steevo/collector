@@ -14,6 +14,7 @@
 namespace Steevo\Component\Collector\Site\Model;
 
 use Steevo\Component\Collector\Administrator\Classes\CollectorField;
+use Steevo\Component\Collector\Administrator\Classes\SearchWords;
 use Steevo\Component\Collector\Administrator\Classes\Field\Date\CollectorFieldDate;
 use Steevo\Component\Collector\Administrator\Classes\Field\Define\CollectorFieldDefine;
 use Steevo\Component\Collector\Administrator\Classes\Field\File\CollectorFieldFile;
@@ -1002,8 +1003,6 @@ class ItemModel extends AdminModel
 				->where('(i.publish_down IS NULL OR i.publish_down = '.$nullDate.' OR i.publish_down >= '.$nowDate.')');
 		}
 		
-		$whereSearch = array();
-		
 		$itemid = $app->input->getInt('collection', 0) . ':' . $app->input->getInt('Itemid', 0);
 		
 		$filter = $params->get('filter');
@@ -1023,17 +1022,9 @@ class ItemModel extends AdminModel
 				
 				$field->setFilterWhereClause($query,$filtervalue,$params);
 			}
-			
-			$search_all_value = $this->getState('filter.filter_search_all');
-			if ( $search_all_value != '' )
-			{
-				$whereSearch[] = $field->getSearchWhereClause($query,$search_all_value);
-			}
 		}
-		
-		if (count($whereSearch) > 0 ) {
-			$query->where('('.implode(' OR ', $whereSearch).')');
-		}
+
+		SearchWords::apply($query, $fields, $this->getState('filter.filter_search_all'));
 		
 		$orderby = $this->getState('list.ordering').' '.$this->getState('list.direction');
 		$query->order($orderby);

@@ -14,6 +14,7 @@
 namespace Steevo\Component\Collector\Site\Model;
 
 use Steevo\Component\Collector\Administrator\Classes\CollectorField;
+use Steevo\Component\Collector\Administrator\Classes\SearchWords;
 use Steevo\Component\Collector\Administrator\Classes\Field\Date\CollectorFieldDate;
 use Steevo\Component\Collector\Administrator\Classes\Field\Define\CollectorFieldDefine;
 use Steevo\Component\Collector\Administrator\Classes\Field\File\CollectorFieldFile;
@@ -544,8 +545,6 @@ class CollectionModel extends ListModel
 				->where('(i.publish_down IS NULL OR i.publish_down = ' . $nullDate . ' OR i.publish_down >= ' . $nowDate . ')');
 		}
 		
-		$whereSearch = array();
-		
 		$itemid = $app->input->getInt('id', 0) . ':' . $app->input->getInt('Itemid', 0);
 		
 		$filter = $params->get('filter');
@@ -579,17 +578,10 @@ class CollectionModel extends ListModel
 				// Filtre imposé par l'élément de menu sur un champ absent de la zone de recherche
 				$field->setFilterWhereClause($query, $field->valueFilterMenu, $params);
 			}
-
-			$search_all_value = $this->getState('filter.filter_search_all');
-			if ( $search_all_value != '' )
-			{
-				$this->_search = 1;
-				$whereSearch[] = $field->getSearchWhereClause($query,$search_all_value);
-			}
 		}
-		
-		if (count($whereSearch) > 0 ) {
-			$query->where('('.implode(' OR ', $whereSearch).')');
+
+		if (SearchWords::apply($query, $fields, $this->getState('filter.filter_search_all'))) {
+			$this->_search = 1;
 		}
 		
 		// Add the list ordering clause.

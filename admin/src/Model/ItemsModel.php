@@ -16,6 +16,7 @@ namespace Steevo\Component\Collector\Administrator\Model;
 defined('_JEXEC') or die;
 
 use Steevo\Component\Collector\Administrator\Classes\CollectorField;
+use Steevo\Component\Collector\Administrator\Classes\SearchWords;
 use Steevo\Component\Collector\Administrator\Classes\Field\Date\CollectorFieldDate;
 use Steevo\Component\Collector\Administrator\Classes\Field\Define\CollectorFieldDefine;
 use Steevo\Component\Collector\Administrator\Classes\Field\File\CollectorFieldFile;
@@ -232,14 +233,7 @@ class ItemsModel extends ListModel
 				$query->where('(ua.name LIKE '.$search.' OR ua.username LIKE '.$search.')');
 			}
 			else {
-				$whereClause = array();
-				foreach($fields as $field)
-				{
-					$whereClause[] = $field->getSearchWhereClause($query,$search);
-				}
-				$search = $db->Quote('%'.$db->escape($search, true).'%');
-				$whereClause[] = 'i.alias LIKE '.$search;
-				$query->where('('.implode(' OR ',$whereClause).')');
+				SearchWords::apply($query, $fields, $search, ['i.alias']);
 			}
 		}
 		
